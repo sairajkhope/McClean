@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>McClean</string>
+<key>CFBundleName</key><string>McClean</string>
+<key>CFBundleIdentifier</key><string>org.mcclean.desktop</string>
+<key>CFBundleShortVersionString</key><string>0.4.1</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Check Downloads for installers, large files and duplicates on your request.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Inspect documents in the folder you chose to scan.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Inspect files on the Desktop when included in your scan.</string>
+</dict></plist>

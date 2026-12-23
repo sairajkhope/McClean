@@ -1,0 +1,51 @@
+{
+  "0.4.0": {
+    "seconds": 120,
+    "elapsed_with_drain": 121.03,
+    "writes": 3840,
+    "live_check": true,
+    "idle_median_rss_KiB": {
+      "menu": 83232,
+      "monitor": 7120
+    },
+    "idle_cpu_seconds": {
+      "menu": 0.0,
+      "monitor": 0.0
+    },
+    "sampled_peak_rss_KiB": 354384,
+    "sampled_median_rss_KiB": 91760,
+    "monitor_final_rss_KiB": 8560,
+    "scanned": 3840,
+    "dropped": 0,
+    "skipped": 0,
+    "errors": 0,
+    "child_cpu_seconds_including_sampler": 19.92
+  },
+  "0.4.1": {
+    "seconds": 120,
+    "elapsed_with_drain": 121.39,
+    "writes": 3840,
+    "live_check": true,
+    "idle_median_rss_KiB": {
+      "menu": 83712,
+      "monitor": 7136
+    },
+    "idle_cpu_seconds": {
+      "menu": 0.0,
+      "monitor": 0.0
+    },
+    "sampled_peak_rss_KiB": 314608,
+    "sampled_median_rss_KiB": 122416.0,
+    "monitor_final_rss_KiB": 38784,
+    "scanned": 3845,
+    "dropped": 0,
+    "skipped": 0,
+    "errors": 0,
+    "update_preview": "Report only [\"npm\": 8, \"Formulae\": 55, \"Standalone\": 1, \"Casks\": 1] 5 signed feeds checked \u00b7 0 need review",
+    "settled_rss_KiB": {
+      "menu": 83728,
+      "monitor": 8320
+    },
+    "child_cpu_seconds_including_sampler": 11.34
+  }
+}

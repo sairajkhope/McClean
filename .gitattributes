@@ -1,0 +1,2 @@
+# Keep upstream files byte-for-byte identical.
+vendor/sparkle-cli/* -text -whitespace linguist-vendored
