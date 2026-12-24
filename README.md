@@ -1,4 +1,4 @@
-# McClean 0.4.1
+# McClean 0.4.2
 
 **Release candidate for macOS 14 and later.** Build locally from source. Public Developer ID signing and notarization are pending. See the [review findings](docs/audit.md), [release checklist](docs/release.md), [changes](CHANGELOG.md) and [contributor guide](CONTRIBUTING.md).
 
@@ -42,6 +42,12 @@ Start with **Smart Scan**. Nothing is checked initially. Filter by category, use
 | System Monitor | Storage, estimated RAM use, recent CPU activity and the optional menu bar companion. |
 
 ## Developer Cleanup
+
+**Rust builds** are the contents of a Cargo workspace’s `target` directory. McClean requires a neighboring `Cargo.toml` and a `target/.rustc_info.json` marker at discovery and again before removal. [Cargo stores compiled binaries and intermediate files there](https://doc.rust-lang.org/cargo/reference/build-cache.html). Keep binaries you still use and any manually saved files. The next build recreates the required outputs and can take longer.
+
+Each result shows its project and relative path. **Select shown** adds the unlocked rows matching your filters. **Deselect shown** leaves hidden selections alone. Check the hidden count and review all paths before confirming. After a batch, the remaining rows stay available and successful moves drop out of the list. If verification fails, review the changed rows and retry the other items. **Rescan** (⌘R) discovers new files and unlocks items that pass the new scan. Canceling a rescan preserves the previous report.
+
+While Developer Cleanup stays open, Projects and AI models keep separate results and filters in memory. Switching tabs clears checkboxes. Changing the workspace or leaving Developer Cleanup releases those reports.
 
 Select **Projects** and choose a workspace. Review Node dependencies, Rust targets, Python virtual environments and bytecode, and supported Next.js and Swift builds. Detection requires project or artifact markers. The age filter uses the most recent modification within each result. Even an old folder may still be needed. The scanner skips hidden project trees, vendor folders and unrecognized targets. No files are preselected. Quit builds first and review the full path. Any local modifications inside the selected folder move to Trash too.
 

@@ -7,7 +7,7 @@ struct Results: View {
   @EnvironmentObject var model: Model
   var page: Page { model.page }
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    VStack(alignment: .leading, spacing: 12) {
       HStack {
         if page == .smart {
           Button {
@@ -19,7 +19,8 @@ struct Results: View {
         Text(page.rawValue).heading()
         Spacer()
         if model.scanning {
-          Button("Cancel") { model.clear() }.buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+          Button("Cancel") { model.cancelScan() }.buttonStyle(.bordered).keyboardShortcut(
+            .cancelAction)
         } else if page != .developer || model.devScope != 2 {
           Button {
             model.scan()
@@ -27,26 +28,28 @@ struct Results: View {
             Label(
               model.report == nil ? "Scan" : "Rescan",
               systemImage: model.report == nil ? "viewfinder" : "arrow.clockwise")
-          }.buttonStyle(ActionStyle())
+          }.buttonStyle(ActionStyle()).keyboardShortcut("r", modifiers: .command)
         }
       }
-      Text(page.description).font(.system(size: 14)).foregroundStyle(Color.muted)
+      if page != .developer {
+        Text(page.description).font(.system(size: 14)).foregroundStyle(Color.muted)
+      }
       if page == .malware { ProtectionOptions() }
       if page == .cloud { CloudOptions() }
       if page == .developer {
         HStack {
-          Picker("Scope", selection: $model.devScope) {
+          Picker("Scope", selection: Binding(get: { model.devScope }, set: model.changeScope)) {
             Text("Projects").tag(0)
             Text("AI models").tag(1)
             Text("Docker").tag(2)
-          }.labelsHidden().pickerStyle(.segmented).frame(width: 325)
-            .onChange(of: model.devScope) { _, _ in model.clear() }
+          }.labelsHidden().pickerStyle(.segmented).fixedSize()
+
           Spacer()
           if model.devScope != 2 {
             Picker("Modified", selection: $model.devAge) {
               Text("Any time").tag(0)
               ForEach([30, 90, 180], id: \.self) { Text("Over \($0) days ago").tag($0) }
-            }.frame(width: 230).onChange(of: model.devAge) { _, _ in model.resetSelection() }
+            }.fixedSize()
           }
         }
         if model.devScope == 1 {
@@ -59,7 +62,7 @@ struct Results: View {
           if page == .space && model.folder.path != "/" {
             Button {
               model.folder.deleteLastPathComponent()
-              model.scan()
+              model.scan(refresh: false)
             } label: {
               Image(systemName: "arrow.up")
             }.help("Scan parent folder")
@@ -91,6 +94,8 @@ struct Results: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let report = model.report {
         Review(report: report)
+      } else if page == .developer && model.devScope == 0 {
+        ProjectGuide()
       } else {
         VStack(spacing: 14) {
           Image(systemName: page.symbol).font(.system(size: 42)).foregroundStyle(Color.sea)
@@ -114,29 +119,36 @@ struct Review: View {
   @EnvironmentObject var model: Model
   let report: Report
   var body: some View {
-    let rows = model.filtered
-    let categories = Set(report.items.map(\.kind)).sorted()
-    let total = rows.total
-    let groupNumbers = Dictionary(
-      uniqueKeysWithValues: Set(rows.compactMap(\.group)).sorted().enumerated().map { ($1, $0 + 1) }
-    )
-    VStack(spacing: 12) {
+    let index = model.review
+    let rows = index.rows
+    let categories = model.categories
+    let total = index.bytes
+    let groupNumbers = index.groups
+    VStack(spacing: 10) {
       HStack(spacing: 10) {
-        Text(rows.count == 1 ? "1 item" : "\(rows.count.formatted()) items").fontWeight(.semibold)
-        if model.page != .startup { Text(size(total)).foregroundStyle(Color.muted) }
-        Spacer()
+        VStack(alignment: .leading, spacing: 2) {
+          if model.page != .startup {
+            Text(size(total)).font(.system(size: 21, weight: .semibold, design: .rounded))
+              .monospacedDigit()
+          }
+          Text(rows.count == 1 ? "1 item shown" : "\(rows.count.formatted()) items shown")
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.muted)
+        }.fixedSize()
+        Spacer(minLength: 0)
         if !groupNumbers.isEmpty {
           Text("\(groupNumbers.count) groups").foregroundStyle(Color.muted)
           Button("Select extra copies") { model.selectCopies() }.buttonStyle(.bordered)
         }
-        if [.smart, .cleanup].contains(model.page) && model.filter != "All" && !rows.isEmpty {
-          Button("Select filtered") {
-            model.selected.formUnion(rows.filter { !$0.locked }.map(\.id))
-          }.buttonStyle(.bordered)
+        if !index.selectable.isEmpty {
+          let all = index.selectable.isSubset(of: model.selected)
+          Button(all ? "Deselect shown" : "Select shown") { model.selectVisible() }
+            .buttonStyle(.bordered).help("Change only unlocked results matching these filters.")
         }
         if categories.count > 1 {
           Picker("Category", selection: $model.filter) {
-            ForEach(["All"] + categories, id: \.self) { Text($0) }
+            ForEach(["All"] + categories, id: \.self) {
+              Text($0 == "All" ? "All types" : $0).tag($0)
+            }
           }.labelsHidden().frame(width: 155)
         }
         HStack {
@@ -153,13 +165,25 @@ struct Review: View {
           Color(0xf2f5f7), in: RoundedRectangle(cornerRadius: 8))
       }
       if rows.isEmpty {
-        Text(
-          report.items.isEmpty && model.page == .malware
-            ? "No rule matches in the files scanned. This does not rule out malware."
-            : report.items.isEmpty
-              ? "No matching items found in the scanned locations."
-              : "No matches for these filters."
-        ).foregroundStyle(Color.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 12) {
+          Image(
+            systemName: report.items.isEmpty
+              ? "checkmark.circle" : "line.3.horizontal.decrease.circle"
+          )
+          .font(.system(size: 32)).foregroundStyle(Color.sea)
+          Text(
+            report.items.isEmpty && model.page == .malware && model.receipt == nil
+              ? "No rule matches in the files scanned. This does not rule out malware."
+              : report.items.isEmpty
+                ? (model.receipt == nil
+                  ? "No matching items found in the scanned locations."
+                  : "No items left in these results.")
+                : "No matches for these filters."
+          ).foregroundStyle(Color.muted)
+          if !report.items.isEmpty {
+            Button("Show all results") { model.resetFilters() }.buttonStyle(.bordered)
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ScrollView {
           LazyVStack(spacing: 0) {
@@ -168,7 +192,7 @@ struct Review: View {
               Divider()
             }
           }
-        }.panel().id(model.filter)
+        }.clipShape(RoundedRectangle(cornerRadius: 14)).panel().id(model.filter)
       }
       if let app = model.relatedApp {
         VStack(alignment: .leading, spacing: 6) {
@@ -189,14 +213,20 @@ struct Review: View {
           }
         }
       }
-      HStack {
-        Text(
-          "\(report.visited.formatted()) checked  ·  \(report.skipped.formatted()) skipped  ·  \(Double(report.millis)/1000,specifier:"%.2f") s"
-        )
-        .font(.system(size: 12)).foregroundStyle(Color.muted).help(
-          "Skipped entries include links, offline or inaccessible paths and other volumes. Sizes are logical estimates."
-        )
-        Spacer()
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) {
+          if let receipt = model.receipt {
+            Label(receipt, systemImage: "checkmark.circle.fill").foregroundStyle(Color.sea)
+              .font(.system(size: 12, weight: .semibold)).lineLimit(2)
+          }
+          Text(
+            "\(report.visited.formatted()) checked  ·  \(report.skipped.formatted()) skipped  ·  \(Double(report.millis)/1000,specifier:"%.2f") s"
+          )
+          .font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.muted).help(
+            "Original scan. Skips include links, offline or inaccessible paths and other volumes. Sizes are logical estimates."
+          )
+        }
+        Spacer(minLength: 0)
         if model.page == .startup {
           Button("Open Login Items…") {
             NSWorkspace.shared.open(
@@ -207,7 +237,18 @@ struct Review: View {
           let selected = model.chosen
           if !selected.isEmpty {
             Button("Clear") { model.resetSelection() }.foregroundStyle(Color.sea)
-            Text("\(selected.count) selected · \(size(selected.total))").fontWeight(.medium)
+            let relatedIDs = Set(model.related.map(\.id))
+            let hidden =
+              index.visibleIDs.map { ids in
+                selected.lazy.filter { !ids.contains($0.id) && !relatedIDs.contains($0.id) }.count
+              } ?? 0
+            VStack(alignment: .trailing, spacing: 2) {
+              Text("\(selected.count) selected · \(size(selected.total))").fontWeight(.semibold)
+                .monospacedDigit()
+              if hidden > 0 {
+                Text("\(hidden) hidden by filters").font(.caption).foregroundStyle(Color(0x9d5319))
+              }
+            }.fixedSize()
           }
           Button("Review Selection") { model.confirm = true }.buttonStyle(ActionStyle()).disabled(
             selected.isEmpty || model.loadingRelated)
@@ -222,71 +263,124 @@ struct FileRow: View {
   let item: Item
   let total: Int64
   let group: Int?
+  @State private var hover = false
   var chosen: Bool { model.selected.contains(item.id) }
+  var project: Bool { model.page == .developer && model.devScope == 0 }
+  var title: String {
+    if project {
+      let parent = item.url.deletingLastPathComponent().lastPathComponent
+      return parent.isEmpty ? item.name : parent
+    }
+    return item.name
+  }
+  var subtitle: String {
+    if !project { return shortPath(item.url.deletingLastPathComponent().path) }
+    let prefix = model.folder.path == "/" ? "/" : model.folder.path + "/"
+    return item.path.hasPrefix(prefix)
+      ? String(item.path.dropFirst(prefix.count)) : shortPath(item.path)
+  }
+  var hint: String {
+    if model.stale.contains(item.id) {
+      return "Changed since the scan. Rescan to check this item again."
+    }
+    if project && !item.complete {
+      return
+        "Locked for review. Contains protected project data or entries that could not be checked."
+    }
+    if model.evicting { return "Only downloaded iCloud files are eligible for local removal." }
+    return "Unavailable for this action. Check permissions or the containing app."
+  }
   var canOpen: Bool {
     model.page == .space && item.directory && item.url.pathExtension.lowercased() != "app"
   }
   func reveal() { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
   var body: some View {
-    HStack(spacing: 12) {
+    let locked = model.locked(item)
+    HStack(spacing: 11) {
       if model.page.review {
-        Toggle(item.name, isOn: Binding(get: { chosen }, set: { _ in model.toggle(item) }))
-          .labelsHidden().toggleStyle(.checkbox).disabled(model.locked(item))
+        Toggle(
+          title,
+          isOn: Binding(
+            get: { chosen }, set: { value in if value != chosen { model.toggle(item) } })
+        )
+        .labelsHidden().toggleStyle(.checkbox).disabled(locked).accessibilityLabel(
+          title + " " + item.kind)
       }
       if item.kind == "Applications" {
         Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(
           width: 32, height: 32)
+      } else if project {
+        Image(
+          systemName: item.kind == "Rust builds"
+            ? "shippingbox.fill" : "folder.fill.badge.gearshape"
+        )
+        .font(.system(size: 17, weight: .medium)).foregroundStyle(Color.sea)
+        .frame(width: 34, height: 34).background(
+          Color(0xe5f4f1), in: RoundedRectangle(cornerRadius: 9))
       } else {
         Image(systemName: item.directory ? "folder.fill" : "doc.fill").foregroundStyle(
           item.directory ? Color(0x58aee4) : Color(0x8b9daa)
         ).font(.system(size: 21)).frame(width: 28)
       }
       VStack(alignment: .leading, spacing: 5) {
-        Text(item.name).lineLimit(1).truncationMode(.middle).font(
+        Text(title).lineLimit(1).truncationMode(.middle).font(
           .system(size: 14, weight: .medium))
-        Text(shortPath(item.url.deletingLastPathComponent().path)).lineLimit(1).truncationMode(
-          .middle
-        ).font(.system(size: 12)).foregroundStyle(Color.muted)
+        Text(subtitle).lineLimit(1).truncationMode(.middle)
+          .font(.system(size: 12)).foregroundStyle(Color.muted)
       }
       Spacer(minLength: 6)
-      if model.locked(item) {
-        Image(systemName: "lock.fill").help(
-          "Unavailable for this action. Check sync status, permissions or the containing app.")
+      if locked && model.page.review {
+        Image(systemName: "lock.fill").foregroundStyle(Color(0x996024)).help(hint)
+          .accessibilityLabel(hint)
       }
       if model.page == .developer {
-        Text(Date(timeIntervalSince1970: Double(item.modified)), style: .date).font(.caption)
+        Text(
+          Date(timeIntervalSince1970: Double(item.modified)),
+          format: .dateTime.month(.abbreviated).day().year()
+        ).font(.caption).monospacedDigit().fixedSize()
           .foregroundStyle(Color.muted)
       }
       if model.page == .space && total > 0 {
         ProgressView(value: Double(item.bytes) / Double(total)).frame(width: 125)
       } else {
-        Text(group.map { "Group \($0)" } ?? item.kind).foregroundStyle(Color.muted).font(
-          .system(size: 12))
+        Text(group.map { "Group \($0)" } ?? item.kind).foregroundStyle(
+          project ? Color.sea : Color.muted
+        )
+        .font(.system(size: 12, weight: .medium)).lineLimit(1)
+        .frame(width: project ? 125 : nil, alignment: .leading)
       }
       if model.page != .startup {
-        Text(size(item.bytes)).monospacedDigit().frame(width: 94, alignment: .trailing)
+        Text(size(item.bytes)).fontWeight(.semibold).monospacedDigit().frame(
+          width: 82, alignment: .trailing)
       }
       Button {
         reveal()
       } label: {
         Image(systemName: "magnifyingglass").frame(width: 22, height: 24)
-      }.help("Reveal in Finder").foregroundStyle(Color.muted)
+      }.help("Reveal in Finder").accessibilityLabel("Reveal in Finder").foregroundStyle(
+        hover ? Color.sea : Color.muted)
       if canOpen {
         Button {
           model.folder = item.url
-          model.scan()
+          model.scan(refresh: false)
         } label: {
           Image(systemName: "chevron.right")
         }.help("Explore folder")
       }
     }.padding(.horizontal, 14).frame(height: 60)
-      .background(chosen ? Color(0xe9f8f5) : .clear).contentShape(Rectangle())
+      .background(chosen ? Color(0xe6f7f2) : hover ? Color(0xf5f9fa) : .clear)
+      .overlay(alignment: .leading) { if chosen { Rectangle().fill(Color.sea).frame(width: 3) } }
+      .contentShape(Rectangle()).onHover { hover = $0 }
       .onTapGesture {
         if canOpen {
           model.folder = item.url
-          model.scan()
+          model.scan(refresh: false)
         } else if model.page.review {
-          model.toggle(item)
+          if locked {
+            model.notice = Notice(title: "Review in Finder", body: hint)
+          } else {
+            model.toggle(item)
+          }
         } else {
           reveal()
         }
@@ -321,6 +415,13 @@ struct Confirmation: View {
             ? "This can delete files from the cloud and other devices, including shared folders. Recovery depends on your provider. Check every path."
             : "Review all paths, including any hidden by filters. Folders include their entire contents. Quit affected apps first."
       )
+      if targets.contains(where: { $0.kind == "Rust builds" }) {
+        Label(
+          "Cargo rebuilds target on the next build. Stop running builds and keep any custom files you saved there.",
+          systemImage: "shippingbox"
+        )
+        .foregroundStyle(Color.sea).fixedSize(horizontal: false, vertical: true)
+      }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 9) {
           ForEach(targets) { item in
@@ -333,7 +434,11 @@ struct Confirmation: View {
           }
         }
       }.frame(maxHeight: 240)
-      Text("Estimated size · \(size(targets.total)). McClean won’t empty Trash.").foregroundStyle(
+      Text(
+        model.evicting
+          ? "Estimated local size · \(size(targets.total))"
+          : "Estimated size · \(size(targets.total)). McClean won’t empty Trash."
+      ).foregroundStyle(
         .secondary)
       HStack {
         Spacer()

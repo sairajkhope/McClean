@@ -31,10 +31,7 @@ enum Cloud {
     _ targets: [Item], eligible: (URL) throws -> Bool = eligible,
     evict: (URL) throws -> Void = { try FileManager.default.evictUbiquitousItem(at: $0) }
   ) throws -> [String] {
-    let checked = try Worker().run(["verify"], verify: targets)
-    guard checked.items.count == targets.count else {
-      throw ScanError("The files changed. Scan again.")
-    }
+    try Model.verify(targets)
     var skipped = [String]()
     for file in targets {
       do {

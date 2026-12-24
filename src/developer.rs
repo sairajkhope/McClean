@@ -28,6 +28,25 @@ fn classify(path: &Path, name: &str) -> Option<&'static str> {
     }
 }
 
+// A build tree may be unchanged even after its project manifest is removed.
+pub(super) fn still_generated(item: &Item) -> bool {
+    match item.kind.as_str() {
+        "Rust builds"
+        | "Node dependencies"
+        | "Next.js builds"
+        | "Swift builds"
+        | "Python environments"
+        | "Python bytecode" => {
+            item.path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| classify(&item.path, name))
+                == Some(item.kind.as_str())
+        }
+        _ => true,
+    }
+}
+
 fn discover(
     scan: &Scan,
     dir: &Path,

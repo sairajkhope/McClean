@@ -58,7 +58,7 @@ enum Page: String, CaseIterable, Identifiable {
   var description: String {
     switch self {
     case .developer:
-      "Review generated files and model downloads. Quit active builds and check for custom files first."
+      "Review generated folders by project. Stop active builds and check for custom files first."
     case .cloud:
       "Review synced files and local duplicates. Online-only sizes count toward cloud storage."
     case .malware: "Check files up to 256 MiB with local XProtect rules. Archives are not unpacked."
@@ -105,9 +105,11 @@ struct Item: Identifiable, Codable, Sendable {
     return identity
       == "\(UInt32(bitPattern:m.st_dev))-\(m.st_ino)-\(m.st_ctimespec.tv_sec)-\(m.st_ctimespec.tv_nsec)"
   }
+  private static let ownPath = Bundle.main.bundleURL.path
   var locked: Bool {
-    !complete || url.standardizedFileURL.path == Bundle.main.bundleURL.standardizedFileURL.path
-      || appID == Bundle.main.bundleIdentifier && appID != nil
+    if !complete || path == Self.ownPath { return true }
+    guard kind == "Applications", let identifier = appID else { return false }
+    return identifier == Bundle.main.bundleIdentifier
   }
 }
 
@@ -119,7 +121,11 @@ struct Report: Codable, Sendable {
 
 struct ScanError: LocalizedError {
   let errorDescription: String?
-  init(_ s: String) { errorDescription = s }
+  let changed: Set<String>
+  init(_ s: String, changed: Set<String> = []) {
+    errorDescription = s
+    self.changed = changed
+  }
 }
 
 // The helper has no deletion API. Stopping it cancels outstanding filesystem work.
@@ -187,10 +193,30 @@ struct Notice: Identifiable {
   let title, body: String
 }
 
+// Derived data is reused across checkbox changes and SwiftUI redraws.
+struct ReviewIndex {
+  let rows: [Item]
+  let bytes: Int64
+  let groups: [String: Int]
+  let visibleIDs: Set<String>?
+  let selectable: Set<String>
+  init(_ rows: [Item], narrowed: Bool, selectable: Set<String>) {
+    self.selectable = selectable
+    self.rows = rows
+    bytes = rows.total
+    visibleIDs = narrowed ? Set(rows.map(\.id)) : nil
+    var numbers = [String: Int]()
+    for row in rows {
+      if let group = row.group, numbers[group] == nil { numbers[group] = numbers.count + 1 }
+    }
+    groups = numbers
+  }
+}
+
 @MainActor final class Model: ObservableObject {
-  @Published var page = Page.home
+  @Published var page = Page.home { didSet { reviewCache = nil } }
   @Published var folder = home.appendingPathComponent("Downloads")
-  @Published var cloudMode = 1
+  @Published var cloudMode = 1 { didSet { reviewCache = nil } }
   @Published var localOnly = true
   var evicting: Bool { page == .cloud && localOnly }
   var synced: Bool {
@@ -199,16 +225,74 @@ struct Notice: Identifiable {
         Cloud.inside($0.path, Cloud.iCloud) || Cloud.inside($0.path, Cloud.providers)
       }
   }
-  func locked(_ item: Item) -> Bool { item.locked || (evicting && item.kind != "Downloaded") }
-  @Published var devScope = 0
-  @Published var devAge = 0
+  func locked(_ item: Item) -> Bool {
+    stale.contains(item.id) || item.locked || (evicting && item.kind != "Downloaded")
+  }
+  @Published private(set) var devScope = 0
+  private struct ScopeSnapshot {
+    let report: Report
+    let query, filter: String
+    let age: Int
+    let stale: Set<String>
+    let receipt: String?
+  }
+  // At most the other Developer tab. Drop it when leaving or changing workspace.
+  private var savedScopes: [Int: ScopeSnapshot] = [:]
+  func changeScope(_ scope: Int) {
+    guard page == .developer, scope != devScope, !working, !confirm else { return }
+    if let report, devScope != 2 {
+      savedScopes[devScope] = ScopeSnapshot(
+        report: report, query: query, filter: filter,
+        age: devAge, stale: stale, receipt: receipt)
+    }
+    resetReport()
+    devScope = scope
+    if let prior = savedScopes.removeValue(forKey: scope) {
+      report = prior.report
+      query = prior.query
+      filter = prior.filter
+      devAge = prior.age
+      stale = prior.stale
+      receipt = prior.receipt
+    }
+  }
+  @Published var devAge = 0 { didSet { reviewCache = nil } }
   @Published var threshold = 50
-  @Published var report: Report?
+  @Published var report: Report? {
+    didSet {
+      reviewCache = nil
+      positions = [:]
+      categories = []
+      if let report {
+        positions.reserveCapacity(report.items.count)
+        var names = Set<String>()
+        for (i, item) in report.items.enumerated() {
+          positions[item.id] = i
+          names.insert(item.kind)
+        }
+        categories = names.sorted()
+      }
+    }
+  }
+  private var positions = [String: Int]()
+  private(set) var categories = [String]()
+  private var reviewCache: ReviewIndex?
+  @Published var receipt: String?
+  @Published private(set) var stale = Set<String>() { didSet { reviewCache = nil } }
+  var review: ReviewIndex {
+    if let reviewCache { return reviewCache }
+    let rows = filtered
+    let bulk = page == .developer || ([.smart, .cleanup].contains(page) && filter != "All")
+    let ids = bulk ? Set(rows.lazy.filter { !self.locked($0) }.map(\.id)) : []
+    let result = ReviewIndex(rows, narrowed: rows.count != items.count, selectable: ids)
+    reviewCache = result
+    return result
+  }
   @Published var scanning = false
   @Published var working = false
   @Published var visited = 0
-  @Published var query = ""
-  @Published var filter = "All"
+  @Published var query = "" { didSet { reviewCache = nil } }
+  @Published var filter = "All" { didSet { reviewCache = nil } }
   @Published var selected = Set<String>()
   @Published var notice: Notice?
   @Published var confirm = false
@@ -234,9 +318,34 @@ struct Notice: Identifiable {
     }
     return matches
   }
-  var chosen: [Item] { (items + related).filter { selected.contains($0.id) } }
+  var chosen: [Item] {
+    guard !selected.isEmpty else { return [] }
+    // Small selections avoid walking the whole report. Keep application first.
+    let main: [Item]
+    if selected.count < items.count / 8 {
+      let all = items
+      main = selected.compactMap { positions[$0] }.sorted().map { all[$0] }
+    } else {
+      main = items.filter { selected.contains($0.id) }
+    }
+    return main + related.filter { selected.contains($0.id) }
+  }
+  func resetFilters() {
+    query = ""
+    filter = "All"
+    devAge = 0
+  }
+  func selectVisible() {
+    guard [.developer, .cleanup, .smart].contains(page), !working, !scanning else { return }
+    let eligible = review.selectable
+    if eligible.isSubset(of: selected) {
+      selected.subtract(eligible)
+    } else {
+      selected.formUnion(eligible)
+    }
+  }
   func go(_ next: Page) {
-    guard !working else { return }
+    guard !working, next != page else { return }
     clear()
     page = next
     folder = next == .space ? home : home.appendingPathComponent("Downloads")
@@ -252,14 +361,22 @@ struct Notice: Identifiable {
     }
     if [.apps, .startup, .cleanup, .smart].contains(next) { scan() }
   }
-  func clear() {
+  func cancelScan() {
     worker?.cancel()
     worker = nil
     scanning = false
-    report = nil
-    query = ""
-    filter = "All"
     visited = 0
+  }
+  func clear() {
+    savedScopes.removeAll()
+    resetReport()
+  }
+  private func resetReport() {
+    cancelScan()
+    report = nil
+    stale.removeAll()
+    receipt = nil
+    resetFilters()
     resetSelection()
   }
   func resetSelection() {
@@ -277,8 +394,8 @@ struct Notice: Identifiable {
     panel.directoryURL = folder
     panel.prompt = "Choose Folder"
     if panel.runModal() == .OK, let url = panel.url {
-      clear()
       let path = url.resolvingSymlinksInPath()
+      guard path.path != folder.path else { return }
       if page == .cloud {
         guard Cloud.roots.contains(where: { Cloud.inside(path.path, $0) }) else {
           notice = Notice(
@@ -288,11 +405,13 @@ struct Notice: Identifiable {
         }
         localOnly = Cloud.inside(path.path, Cloud.iCloud)
       }
+      clear()
       folder = path
     }
   }
-  func scan() {
-    clear()
+  func scan(refresh: Bool = true) {
+    guard !working else { return }
+    if refresh { cancelScan() } else { clear() }
     let task = Worker()
     worker = task
     scanning = true
@@ -313,7 +432,11 @@ struct Notice: Identifiable {
           }
         }.value
         guard worker === task else { return }
+        resetSelection()
+        receipt = nil
+        stale.removeAll()
         report = result
+        if !categories.contains(filter) { filter = "All" }
         if page == .smart {
           lastScan = Date()
           UserDefaults.standard.set(lastScan, forKey: "lastScan")
@@ -327,6 +450,9 @@ struct Notice: Identifiable {
     }
   }
   func toggle(_ item: Item) {
+    guard !working, !scanning,
+      positions[item.id] != nil || related.contains(where: { $0.id == item.id })
+    else { return }
     if selected.contains(item.id) {
       if item.kind == "Applications" { resetSelection() } else { selected.remove(item.id) }
       return
@@ -358,7 +484,7 @@ struct Notice: Identifiable {
   func selectCopies() {
     var kept = Set<String>()
     var next = selected
-    for item in filtered {
+    for item in review.rows {
       guard let group = item.group else { continue }
       if kept.insert(group).inserted {
         next.remove(item.id)
@@ -368,12 +494,19 @@ struct Notice: Identifiable {
     }
     selected = next
   }
-  func trash() {
+  func trash(
+    sendToTrash: @escaping @Sendable (URL) throws -> Void = {
+      try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }
+  ) {
     confirm = false
     let targets = chosen
     let groups = Set(targets.compactMap(\.group))
-    let retained = items.filter { !selected.contains($0.id) && groups.contains($0.group ?? "") }
-    guard !targets.isEmpty, !working, page.review, targets.allSatisfy({ !locked($0) }),
+    let retained =
+      groups.isEmpty
+      ? [] : items.filter { !selected.contains($0.id) && groups.contains($0.group ?? "") }
+    guard !targets.isEmpty, !working, !scanning, !loadingRelated, page.review,
+      targets.allSatisfy({ !locked($0) }),
       Set(retained.compactMap(\.group)) == groups
     else { return }
     if let id = relatedApp?.appID,
@@ -383,53 +516,91 @@ struct Notice: Identifiable {
         title: "App is running", body: "Quit it before moving it or its files to Trash.")
       return
     }
+    receipt = nil
     working = true
-    if evicting {
-      Task {
-        do {
-          let skipped = try await Task.detached { try Cloud.evict(targets) }.value
-          notice = Notice(
-            title: "Removed \(targets.count-skipped.count) of \(targets.count) local downloads",
-            body: "Files stay in iCloud. Unsynced or unavailable items were skipped.\n"
-              + skipped.prefix(5).joined(separator: "\n"))
-          clear()
-        } catch { notice = Notice(title: "Nothing removed", body: error.localizedDescription) }
-        working = false
-      }
-      return
-    }
-    let wasSynced = synced
+    let local = evicting
+    let cloud = synced
     Task {
+      defer { working = false }
       do {
-        let failures = try await Task.detached { try Self.move(targets, keeping: retained) }.value
-        let count = targets.count - failures.count
-        notice = Notice(
-          title: "Moved \(count) of \(targets.count) to Trash",
-          body: failures.isEmpty
-            ? (wasSynced
-              ? "Check your cloud provider for sync status and recovery options."
-              : "You can restore items from Trash. Space is freed when you empty it.")
-            : "Couldn’t move these items. Check permissions.\n"
-              + failures.prefix(6).joined(separator: "\n"))
-        clear()
+        let failures = try await Task.detached(priority: .userInitiated) {
+          if local { return try Cloud.evict(targets) }
+          return try Self.move(targets, keeping: retained, sendToTrash: sendToTrash)
+        }.value
+        finishCleanup(targets, failures: failures, local: local, cloud: cloud)
       } catch {
-        notice = Notice(title: "Nothing moved", body: error.localizedDescription)
+        if let changed = (error as? ScanError)?.changed, !changed.isEmpty {
+          let groups = Set(
+            (targets + retained).filter { changed.contains($0.id) }.compactMap(\.group))
+          stale.formUnion(changed)
+          if !groups.isEmpty {
+            stale.formUnion(items.filter { groups.contains($0.group ?? "") }.map(\.id))
+          }
+          if relatedApp.map({ changed.contains($0.id) }) == true { resetSelection() }
+          selected.subtract(stale)
+        }
+        notice = Notice(title: "Nothing removed", body: error.localizedDescription)
       }
-      working = false
+    }
+  }
+
+  // Keep the snapshot for untouched paths. Every subsequent batch still goes through verify.
+  func finishCleanup(_ targets: [Item], failures: [String], local: Bool, cloud: Bool) {
+    guard var next = report else { return }
+    let failed = Set(failures)
+    let done = targets.filter { !failed.contains($0.id) }
+    let removed = Set(done.map(\.id))
+    if !removed.isEmpty {
+      let affected = Set(done.compactMap(\.group))
+      var counts = [String: Int]()
+      if !affected.isEmpty {
+        for item in next.items where !removed.contains(item.id) {
+          if let group = item.group, affected.contains(group) { counts[group, default: 0] += 1 }
+        }
+      }
+      next.items.removeAll { item in
+        if removed.contains(item.id) { return true }
+        // A single remaining copy no longer belongs in a duplicates report.
+        if let group = item.group, affected.contains(group) { return counts[group, default: 0] < 2 }
+        return false
+      }
+      report = next
+      if filter != "All" && !categories.contains(filter) { filter = "All" }
+      if let app = relatedApp, removed.contains(app.id) { resetSelection() }
+      selected = failed.filter { path in
+        positions[path] != nil || related.contains(where: { $0.id == path })
+      }
+      let count = "\(done.count) \(done.count == 1 ? "item" : "items")"
+      receipt =
+        local
+        ? "\(count) offloaded · Kept in iCloud"
+        : cloud
+          ? "\(count) moved to Trash · Check sync"
+          : "\(count) moved to Trash · \(size(done.total))"
+    }
+    if !failures.isEmpty {
+      let reason =
+        local ? "Check iCloud sync and availability." : "Check permissions or rescan changed items."
+      notice = Notice(
+        title: "\(done.count) of \(targets.count) completed",
+        body: reason + "\n" + failures.prefix(6).joined(separator: "\n"))
+    }
+  }
+  nonisolated static func verify(_ batch: [Item]) throws {
+    let verified = try Worker().run(["verify"], verify: batch)
+    guard verified.items.count == batch.count else {
+      let changed = Set(batch.map(\.id)).subtracting(verified.items.map(\.id))
+      throw ScanError(
+        "Changed or inaccessible items are locked. You can continue with other results or rescan to refresh.\n"
+          + changed.sorted().prefix(5).joined(separator: "\n"), changed: changed)
     }
   }
   nonisolated static func move(
     _ targets: [Item], keeping: [Item],
-    sendToTrash: (URL) throws -> Void = {
-      try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
-    }
+    sendToTrash: (URL) throws -> Void
   ) throws -> [String] {
     // Check every snapshot, including the retained duplicate, before the first move.
-    let batch = targets + keeping
-    let verified = try Worker().run(["verify"], verify: batch)
-    guard verified.items.count == batch.count else {
-      throw ScanError("An item changed or became inaccessible. Scan again before cleaning.")
-    }
+    try verify(targets + keeping)
     var failed = [String]()
     let keepers = Dictionary(grouping: keeping, by: { $0.group ?? "" })
     for item in targets {

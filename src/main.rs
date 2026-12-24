@@ -498,7 +498,11 @@ impl Scan {
                         } else {
                             self.item(&old.path, &old.kind)?
                         };
-                        if !old.complete || !now.complete || old.token != now.token {
+                        if !old.complete
+                            || !now.complete
+                            || old.token != now.token
+                            || !developer::still_generated(old)
+                        {
                             return None;
                         }
                         if let Some(ref group) = old.group

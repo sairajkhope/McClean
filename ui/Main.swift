@@ -7,18 +7,22 @@ extension View {
       .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.divider))
   }
   func heading() -> some View {
-    font(.system(size: 28, weight: .bold)).tracking(-0.7).foregroundStyle(Color.ink)
+    font(.system(size: 29, weight: .bold, design: .rounded)).tracking(-0.6).foregroundStyle(
+      Color.ink)
   }
   func sectionTitle() -> some View { font(.system(size: 18, weight: .semibold)).tracking(-0.35) }
 }
 struct ActionStyle: ButtonStyle {
+  @State private var hover = false
   var color = Color.sea
   @Environment(\.isEnabled) var enabled
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.font(.system(size: 14, weight: .semibold))
       .foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 10)
       .background(color, in: RoundedRectangle(cornerRadius: 10))
+      .brightness(enabled && hover ? -0.045 : 0)
       .opacity(enabled ? configuration.isPressed ? 0.74 : 1 : 0.43)
+      .onHover { hover = $0 }
   }
 }
 struct TileStyle: ButtonStyle {
@@ -47,7 +51,7 @@ struct NavItem: View {
       }.padding(.horizontal, 10).frame(height: 28)
         .foregroundStyle(active ? Color.sea : Color(0x455966))
         .background(
-          active ? Color(0xd8f1eb) : hover ? Color.black.opacity(0.04) : .clear,
+          active ? Color(0xcdeee6) : hover ? Color.black.opacity(0.04) : .clear,
           in: RoundedRectangle(cornerRadius: 9)
         ).contentShape(Rectangle())
     }.onHover { hover = $0 }
@@ -58,7 +62,7 @@ struct Sidebar: View {
   func section(_ title: String, _ pages: [Page]) -> some View {
     VStack(alignment: .leading, spacing: 1) {
       Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(1)
-        .foregroundStyle(Color(0x73838d)).padding(.leading, 14).padding(.bottom, 6)
+        .foregroundStyle(Color(0x566f79)).padding(.leading, 14).padding(.bottom, 6)
       ForEach(pages) { NavItem(page: $0) }
     }.padding(.top, 10)
   }
@@ -86,7 +90,7 @@ struct Sidebar: View {
         }.padding(13)
       }.foregroundStyle(Color.muted)
     }.padding(.horizontal, 13).padding(.top, 44).padding(.bottom, 10).frame(width: 234)
-      .background(Color(0xf5f8fa)).overlay(alignment: .trailing) {
+      .background(Color(0xf1f6f6)).overlay(alignment: .trailing) {
         Rectangle().fill(Color.divider).frame(width: 1)
       }
   }
@@ -118,7 +122,7 @@ struct Content: View {
         case .updates: UpdateView()
         default: Results()
         }
-      }.padding(.horizontal, 34).padding(.top, 44).padding(.bottom, 32)
+      }.padding(.horizontal, 34).padding(.top, 44).padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }.frame(minWidth: 990, minHeight: 672).background(.white)
       .foregroundStyle(Color.ink).buttonStyle(.plain).tint(.sea)
@@ -150,7 +154,7 @@ struct Content: View {
       .sheet(isPresented: $model.showAbout) {
         VStack(spacing: 15) {
           Mark()
-          Text("McClean 0.4.1").sectionTitle()
+          Text("McClean 0.4.2").sectionTitle()
           Text(
             "An open-source Mac cleaner built with Rust and SwiftUI.\nFile scans run locally. Updates use package and vendor feeds.\n\nMIT License · Independent of MacPaw."
           ).multilineTextAlignment(.center)
@@ -169,7 +173,9 @@ struct Content: View {
             Image(systemName: "exclamationmark.shield").foregroundStyle(Color.orange)
             Text("Downloads · \(report.items.count) possible threats")
             Button("Review") {
+              model.clear()
               model.go(.malware)
+              model.folder = home.appendingPathComponent("Downloads")
               model.report = report
               protection.matches = nil
             }.buttonStyle(ActionStyle()).disabled(model.working || model.confirm)

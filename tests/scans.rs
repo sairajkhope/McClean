@@ -266,3 +266,21 @@ fn developer_keeps_nested_repositories_for_review() {
     assert_eq!(report["items"][0]["complete"], false);
     assert_eq!(f.verify(&report["items"]).as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn rust_cleanup_requires_a_current_project_and_compiler_marker() {
+    let f = Fixture::new();
+    let manifest = f.file("workspace/Cargo.toml", b"[workspace]");
+    f.file("workspace/target/.rustc_info.json", b"{}");
+    f.file("workspace/target/debug/example", b"generated");
+    f.file("notes/target/.rustc_info.json", b"without manifest");
+    f.file("scratch/Cargo.toml", b"");
+    f.file("scratch/target/manual", b"no marker");
+    let report = run(f.cmd("developer").arg(&f.root));
+    let items = &report["items"];
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["kind"], "Rust builds");
+    assert_eq!(f.verify(items).as_array().unwrap().len(), 1);
+    fs::remove_file(manifest).unwrap();
+    assert_eq!(f.verify(items).as_array().unwrap().len(), 0);
+}

@@ -38,6 +38,11 @@ struct RemoteFile: Codable, Identifiable, Equatable, Sendable {
   }
 }
 
+struct PartialRemoteRemoval: LocalizedError {
+  let removed: Set<String>
+  let errorDescription: String?
+}
+
 enum Remote {
   static var executable: String? {
     ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"].first {
@@ -113,7 +118,8 @@ enum Remote {
     var done = 0
     do {
       let fresh = try list(provider, path, run: run)
-      guard files.allSatisfy(fresh.contains) else {
+      let indexed = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
+      guard files.allSatisfy({ indexed[$0.id] == $0 }) else {
         throw ToolError("Files changed. Refresh the folder.")
       }
       for file in files {
@@ -127,9 +133,13 @@ enum Remote {
         done += 1
       }
     } catch {
-      throw ToolError(
+      let message =
         "Confirmed \(done) of \(files.count) removals. Refresh before retrying. \(error.localizedDescription)"
-      )
+      if done > 0 {
+        throw PartialRemoteRemoval(
+          removed: Set(files.prefix(done).map(\.id)), errorDescription: message)
+      }
+      throw ToolError(message)
     }
     return done
   }
@@ -181,20 +191,30 @@ enum Remote {
             )
           }
           if command == "Connect" { try Remote.connect(p) }
-          var note = ""
-          if command == "Remove" { note = "\(try Remote.remove(p,folder,files:items)) removed · " }
+          if command == "Remove" {
+            let count = try Remote.remove(p, folder, files: items)
+            return ([], "\(count) removed · Refresh to check other changes")
+          }
           let list = try Remote.list(p, folder)
-          return (list, note + "\(list.count) entries · largest files first")
+          return (list, "\(list.count) entries · largest files first")
         }.value
         hasTool = Remote.executable != nil
-        rows = result.0
+        if command == "Remove" {
+          let removed = Set(items.map(\.id))
+          rows.removeAll { removed.contains($0.id) }
+        } else {
+          rows = result.0
+        }
         tip = result.1
+        if path != folder || command == "Disconnect" { query = "" }
         path = command == "Disconnect" ? [] : folder
         selection = []
-        query = ""
       } catch {
         tip = error.localizedDescription
-        rows = []
+        if let partial = error as? PartialRemoteRemoval {
+          rows.removeAll { partial.removed.contains($0.id) }
+        }
+        if command == "Disconnect" { rows = [] }
         selection = []
       }
       busy = false

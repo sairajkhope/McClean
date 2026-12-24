@@ -54,14 +54,15 @@ struct DockerView: View {
     busy = true
     Task {
       do {
-        images = try await Task.detached(priority: .utility) {
-          if let remove { try DockerImages.remove(remove) }
-          return try DockerImages.list()
-        }.value
+        if let remove {
+          try await Task.detached(priority: .utility) { try DockerImages.remove(remove) }.value
+          images.removeAll { $0.id == remove }
+        } else {
+          images = try await Task.detached(priority: .utility) { try DockerImages.list() }.value
+        }
         status = "\(images.count) dangling images · layers may be shared"
       } catch {
         status = error.localizedDescription
-        images = []
       }
       busy = false
     }
@@ -94,5 +95,73 @@ struct DockerView: View {
           primaryButton: .destructive(Text("Remove")) { refresh(image.id) },
           secondaryButton: .cancel())
       }
+  }
+}
+
+struct ProjectGuide: View {
+  private func example(_ icon: String, _ title: String, _ detail: String) -> some View {
+    HStack(spacing: 13) {
+      Image(systemName: icon).font(.system(size: 17, weight: .medium))
+        .frame(width: 34, height: 34).foregroundStyle(Color.sea)
+        .background(Color(0xe9f5f3), in: RoundedRectangle(cornerRadius: 9))
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(.system(size: 14, weight: .semibold))
+        Text(detail).font(.system(size: 13)).foregroundStyle(Color.muted)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer()
+    }.padding(.vertical, 8)
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Find old build files").font(.system(size: 24, weight: .bold, design: .rounded))
+          Text(
+            "Scan your projects, then choose what to move to Trash. Nothing is selected automatically."
+          )
+          .font(.system(size: 14)).lineSpacing(3).foregroundStyle(Color(0x355c60))
+          .frame(maxWidth: 375, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer()
+        ZStack {
+          Circle().fill(.white.opacity(0.42)).frame(width: 132)
+          Image(systemName: "folder.fill").font(.system(size: 86))
+            .foregroundStyle(
+              LinearGradient(
+                colors: [Color(0x31b8aa), Color(0x006a69)], startPoint: .top, endPoint: .bottom)
+            )
+            .shadow(color: Color.sea.opacity(0.16), radius: 5, y: 5)
+          Image(systemName: "chevron.left.forwardslash.chevron.right").font(
+            .system(size: 29, weight: .bold)
+          )
+          .foregroundStyle(.white).offset(y: 7)
+          Image(systemName: "sparkle").font(.system(size: 22)).foregroundStyle(Color.sea).offset(
+            x: 49, y: -42)
+        }.rotationEffect(.degrees(-7)).accessibilityHidden(true)
+      }.padding(.horizontal, 26).frame(height: 142)
+        .background(
+          LinearGradient(
+            colors: [Color(0xeaf7f5), Color(0xd5f2e9)], startPoint: .leading, endPoint: .trailing),
+          in: RoundedRectangle(cornerRadius: 16))
+      Text("What the scan looks for").sectionTitle().padding(.top, 22).padding(.bottom, 7)
+      example(
+        "shippingbox", "Rust and Swift builds",
+        "Cargo recreates target and Swift recreates .build. The next build may take longer.")
+      Divider()
+      example(
+        "square.stack.3d.up", "Web projects",
+        "Reinstall node_modules with your package manager. Next.js regenerates .next.")
+      Divider()
+      example(
+        "terminal", "Python environments and bytecode",
+        "Keep a dependency list before removing a virtual environment. Python recreates __pycache__."
+      )
+      Spacer(minLength: 8)
+      Label(
+        "Stop active builds and check each folder for custom files.", systemImage: "info.circle"
+      )
+      .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.muted)
+    }.padding(.top, 4)
   }
 }

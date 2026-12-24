@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct Tests {
-  @MainActor static func main() throws {
+  @MainActor static func main() async throws {
     let fm = FileManager.default
     let id = "McClean-Test-" + UUID().uuidString
     let root = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("build/tests")
@@ -10,6 +10,7 @@ struct Tests {
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? fm.removeItem(at: root) }
     try featureTests(root.appendingPathComponent("features"))
+    try await repeatedCleanup(root.appendingPathComponent("cleanup"))
     let a = root.appendingPathComponent("a.txt")
     let b = root.appendingPathComponent(id + ".txt")
     let data = Data("Disposable McClean test".utf8)
@@ -129,6 +130,25 @@ struct Tests {
       precondition(removed == 1)
       precondition(
         actions.last?.prefix(2) == ["deletefile", provider.prefix + "A/report final.txt"])
+    }
+    let secondRemote = RemoteFile(
+      Name: "next.txt", Size: 1, ModTime: "today", IsDir: false, remoteID: "124")
+    var removed = [String]()
+    do {
+      _ = try Remote.remove(.drive, [], files: [remote, secondRemote]) { _, args in
+        if args.first == "deletefile" {
+          removed.append(args[1])
+          return Data()
+        }
+        if args.contains("--stat") {
+          if args[1].hasSuffix(secondRemote.Name) { throw ToolError("Unavailable") }
+          return try JSONEncoder().encode(remote)
+        }
+        return try JSONEncoder().encode([remote, secondRemote])
+      }
+      fatalError("Partial removal was not reported")
+    } catch let partial as PartialRemoteRemoval {
+      precondition(partial.removed == [remote.id] && removed.count == 1)
     }
     let changed = RemoteFile(
       Name: remote.Name, Size: 32, ModTime: "yesterday", IsDir: false, remoteID: "123")
@@ -267,4 +287,102 @@ struct Tests {
       "Found", live.blockers.count, "current sleep blockers and", overnight.wakes,
       "overnight wakes.")
   }
+}
+
+@MainActor private func repeatedCleanup(_ root: URL) async throws {
+  let fm = FileManager.default
+  try fm.createDirectory(at: root, withIntermediateDirectories: false)
+  defer { try? fm.removeItem(at: root) }
+  func write(_ path: String, _ content: String) throws {
+    let url = root.appendingPathComponent(path)
+    try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(content.utf8).write(to: url)
+  }
+  for name in ["Alpha", "Beta", "Gamma", "Delta", "Locked"] {
+    try write(name + "/Cargo.toml", "[package]")
+    try write(name + "/target/.rustc_info.json", "{}")
+    try write(name + "/target/debug/sample", name)
+  }
+  try write("Locked/target/.env", "private")
+  try write("Web/package.json", "{}")
+  try write("Web/node_modules/example/file", "library")
+  let model = Model()
+  model.go(.developer)
+  model.folder = root
+  let initial = try Worker().run(["developer", root.path])
+  model.report = initial
+  model.filter = "Rust builds"
+  model.query = "target"
+  let first = initial.items.first { $0.path.contains("/Alpha/") }!
+  model.toggle(first)
+  model.go(.developer)
+  precondition(model.chosen.count == 1 && model.review.rows.count == 5)
+  model.scan()
+  model.cancelScan()
+  precondition(model.chosen.count == 1 && model.review.rows.count == 5)
+
+  func batch(fail: String? = nil) async throws {
+    model.trash { url in
+      guard url.path.hasPrefix(root.path + "/") else { fatalError("Escaped fixture") }
+      let name = url.deletingLastPathComponent().lastPathComponent
+      if name == fail { throw ScanError("Simulated permission failure") }
+      try FileManager.default.moveItem(at: url, to: root.appendingPathComponent("moved-" + name))
+    }
+    for _ in 0..<1000 where model.working { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(!model.working && !model.scanning && model.report?.visited == initial.visited)
+  }
+  try await batch()
+  precondition(model.chosen.isEmpty && model.receipt != nil && model.notice == nil)
+  precondition(model.query == "target" && model.filter == "Rust builds")
+  precondition(model.review.rows.count == 4 && model.review.bytes == model.filtered.total)
+  precondition(!fm.fileExists(atPath: first.path))
+  precondition(fm.fileExists(atPath: root.appendingPathComponent("Alpha/Cargo.toml").path))
+  model.selectVisible()
+  precondition(model.chosen.count == 3)
+  model.selectVisible()
+  precondition(model.chosen.isEmpty)
+  model.selectVisible()
+  model.query = "no-such-project"
+  precondition(model.review.rows.isEmpty && model.chosen.count == 3)
+  model.query = "target"
+  model.changeScope(1)
+  precondition(model.report == nil && model.chosen.isEmpty)
+  model.changeScope(2)
+  model.changeScope(0)
+  precondition(
+    model.review.rows.count == 4 && model.query == "target" && model.filter == "Rust builds")
+  precondition(model.selected.isEmpty && model.receipt != nil)
+  model.selectVisible()
+  try await batch(fail: "Beta")
+  precondition(model.review.rows.count == 2 && model.chosen.count == 1)
+  precondition(model.chosen.first!.path.contains("/Beta/") && model.notice != nil)
+  model.notice = nil
+  try write("Beta/target/debug/sample", "recompiled")
+  try await batch()
+  precondition(model.notice != nil && model.selected.isEmpty && model.stale.count == 1)
+  model.resetFilters()
+  model.selectVisible()
+  precondition(model.chosen.count == 1 && model.chosen.first?.kind == "Node dependencies")
+  try await batch()
+  precondition(model.items.count == 2 && model.items.allSatisfy(model.locked))
+
+  let copies = root.appendingPathComponent("Copies")
+  for name in ["a", "b", "c"] { try write("Copies/" + name, "duplicate") }
+  model.go(.duplicates)
+  model.report = try Worker().run(["duplicates", copies.path])
+  precondition(model.items.count == 3)
+  let paths = model.items
+  model.finishCleanup([paths[0]], failures: [], local: false, cloud: false)
+  precondition(model.items.count == 2)
+  model.finishCleanup([paths[1]], failures: [], local: false, cloud: false)
+  precondition(model.report != nil && model.items.isEmpty && model.review.groups.isEmpty)
+
+  model.go(.cloud)
+  model.report = initial
+  model.finishCleanup([first], failures: [], local: true, cloud: true)
+  precondition(
+    model.items.count == initial.items.count - 1 && model.receipt?.contains("iCloud") == true)
+  print(
+    "Repeated cleanup passed with staged moves, partial failure, changed files, duplicate groups and local eviction state."
+  )
 }
