@@ -35,8 +35,9 @@ struct Reading: Identifiable {
     var load = 0.0
     if result == KERN_SUCCESS {
       if let (b, t) = previous, totalTicks > t, busy >= b {
-        load = Double(busy - b) / Double(totalTicks - t)
-        samples = Array((samples + [load]).suffix(60))
+        load = min(1, Double(busy - b) / Double(totalTicks - t))
+        if samples.count >= 60 { samples.removeFirst() }
+        samples.append(load)
       }
       previous = (busy, totalTicks)
     }
@@ -53,17 +54,19 @@ struct Reading: Identifiable {
       (Int64(vm.internal_page_count) + Int64(vm.wire_count) + Int64(vm.compressor_page_count)
         - Int64(vm.purgeable_count)) * Int64(vm_kernel_page_size))
     let disk = try? FileManager.default.attributesOfFileSystem(forPath: home.path)
-    let capacity = disk?[.systemSize] as? Int64 ?? 1
+    let capacity = disk?[.systemSize] as? Int64 ?? 0
+    let known = capacity > 0 && disk?[.systemFreeSize] is Int64
     let free = disk?[.systemFreeSize] as? Int64 ?? 0
     readings = [
       Reading(
         id: "Storage", symbol: "internaldrive", tint: .sea,
-        fraction: 1 - Double(free) / Double(capacity), note: "\(size(free)) free"),
+        fraction: known ? 1 - Double(free) / Double(capacity) : 0,
+        note: known ? "\(size(free)) free" : "Unavailable"),
       Reading(
-        id: "Memory", symbol: "memorychip", tint: Color(0x537dda),
+        id: "Memory", symbol: "memorychip", tint: Color(0x858d70),
         fraction: Double(used) / Double(ram), note: "\(size(used)) used"),
       Reading(
-        id: "CPU", symbol: "cpu", tint: Color(0x9967d8), fraction: load,
+        id: "CPU", symbol: "cpu", tint: Color(0x59624b), fraction: load,
         note: "\(ProcessInfo.processInfo.activeProcessorCount) cores"),
     ]
   }
@@ -72,108 +75,147 @@ struct Reading: Identifiable {
 struct Metrics: View {
   @EnvironmentObject var stats: Stats
   var body: some View {
-    HStack(spacing: 14) {
-      ForEach(stats.readings) { r in
-        HStack(spacing: 15) {
-          ZStack {
-            Circle().stroke(r.tint.opacity(0.13), lineWidth: 6)
-            Circle().trim(from: 0, to: r.fraction).stroke(
-              r.tint, style: StrokeStyle(lineWidth: 6, lineCap: .round)
-            ).rotationEffect(.degrees(-90))
-            Image(systemName: r.symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(
-              r.tint)
-          }.frame(width: 54, height: 54)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(r.id).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.muted)
+    HStack(spacing: 0) {
+      ForEach(Array(stats.readings.enumerated()), id: \.element.id) { index, reading in
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 7) {
+            Image(systemName: reading.symbol).font(.system(size: 13, weight: .medium))
+            Text(reading.id).font(.system(size: 12, weight: .medium))
+          }.foregroundStyle(Color.muted)
+          HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(
-              r.id == "CPU" && stats.samples.isEmpty
-                ? "…" : r.fraction.formatted(.percent.precision(.fractionLength(0)))
-            ).font(.system(size: 23, weight: .semibold)).monospacedDigit()
-            Text(r.note).font(.system(size: 12)).foregroundStyle(Color.muted)
-          }.lineLimit(1)
-          Spacer(minLength: 0)
-        }.padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 110).panel()
+              reading.id == "CPU" && stats.samples.isEmpty || reading.note == "Unavailable"
+                ? "—" : reading.fraction.formatted(.percent.precision(.fractionLength(0)))
+            ).font(.system(size: 28, weight: .medium)).tracking(-1).monospacedDigit()
+            Text(reading.id == "CPU" ? "active" : "used")
+              .font(.system(size: 11)).foregroundStyle(Color.muted)
+          }
+          GeometryReader { proxy in
+            Capsule().fill(Color.wash)
+              .overlay(alignment: .leading) {
+                Capsule().fill(reading.tint)
+                  .frame(width: proxy.size.width * min(1, max(0, reading.fraction)))
+              }
+          }.frame(height: 3).accessibilityHidden(true)
+          Text(reading.note).font(.system(size: 11.5)).foregroundStyle(Color.muted)
+            .lineLimit(1).minimumScaleFactor(0.8)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22)
+          .padding(.vertical, 17)
+          .accessibilityElement(children: .combine)
+        if index < stats.readings.count - 1 {
+          Rectangle().fill(Color.divider).frame(width: 1, height: 88)
+        }
       }
-    }
+    }.panel()
   }
 }
 
 struct Dashboard: View {
   @EnvironmentObject var model: Model
-  let quick: [(Page, UInt32, String)] = [
-    (.large, 0x447bce, "Find bulky files"), (.duplicates, 0x9162d4, "Compare copies"),
-    (.apps, 0xd97b38, "Remove apps"),
+  private let quick: [(Page, String)] = [
+    (.large, "Find the space-takers"), (.duplicates, "Keep just what you need"),
+    (.apps, "Leave no leftovers"),
   ]
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Text("Overview").heading()
-        Spacer()
-        Image(systemName: "clock.arrow.circlepath")
-        if let last = model.lastScan {
-          Text("Last scan \(last.formatted(date:.abbreviated,time:.shortened))")
-        } else {
-          Text("No scans yet")
-        }
-      }.font(.system(size: 13)).foregroundStyle(Color.muted).padding(.bottom, 23)
-      ZStack(alignment: .leading) {
-        Landscape()
-        VStack(alignment: .leading, spacing: 11) {
-          Text("Smart Scan").font(.system(size: 31, weight: .bold)).tracking(-0.8).foregroundStyle(
-            Color(0x103b3e))
-          Text("Find caches, logs and large downloads\nto free up space on your Mac.")
-            .font(.system(size: 15)).lineSpacing(4).foregroundStyle(Color(0x385e60)).fixedSize()
-          Button {
-            model.go(.smart)
-          } label: {
-            Label("Start Scan", systemImage: "viewfinder").font(
-              .system(size: 15, weight: .semibold)
-            ).frame(width: 127, height: 25)
-          }.buttonStyle(ActionStyle()).padding(.top, 10).keyboardShortcut(
-            "s", modifiers: [.command, .shift])
-        }.padding(.leading, 31)
-      }.frame(minHeight: 212, maxHeight: 275).clipShape(RoundedRectangle(cornerRadius: 19))
-      HStack {
-        Text("System status").sectionTitle()
-        Spacer()
-        Button {
-          model.go(.monitor)
-        } label: {
-          HStack(spacing: 5) {
-            Text("View monitor")
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .center) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Overview").heading()
+            Text("A little clarity for your Mac.")
+              .font(.system(size: 12.5)).foregroundStyle(Color.muted)
           }
-        }.foregroundStyle(Color.sea).font(.system(size: 13, weight: .medium))
-      }.padding(.top, 29).padding(.bottom, 15)
-      Metrics()
-      Text("Quick tools").sectionTitle().padding(.top, 29).padding(.bottom, 15)
-      HStack(spacing: 14) {
-        ForEach(quick, id: \.0) { page, hex, note in
-          Button {
-            model.go(page)
-          } label: {
-            HStack(spacing: 12) {
-              Image(systemName: page.symbol).font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Color(hex)).frame(width: 40, height: 40).background(
-                  Color(hex).opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
-              VStack(alignment: .leading, spacing: 5) {
-                Text(page.rawValue).font(.system(size: 14, weight: .semibold))
-                Text(note).font(.system(size: 12)).foregroundStyle(Color.muted)
+          Spacer()
+          Label("On-device, by design", systemImage: "lock")
+            .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.muted)
+        }.padding(.bottom, 20)
+        HStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 9) {
+            Label("SMART SCAN", systemImage: "bolt.fill")
+              .font(.system(size: 10, weight: .semibold)).tracking(1.6)
+              .foregroundStyle(Color.sea)
+            Text("Make room\nfor what’s next.")
+              .font(.system(size: 34, weight: .semibold)).tracking(-1.5).lineSpacing(-2)
+              .fixedSize(horizontal: false, vertical: true)
+            Text(
+              "Check clutter, duplicates and protection.\nReview each result before taking action."
+            )
+            .font(.system(size: 12.5)).lineSpacing(4).foregroundStyle(Color(0x666d50))
+            .fixedSize(horizontal: false, vertical: true)
+            Button {
+              model.go(.smart)
+            } label: {
+              HStack(spacing: 21) {
+                Text("Start Smart Scan")
+                Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold))
               }
-              Spacer(minLength: 0)
-              Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.muted)
-            }.padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 86).contentShape(
-              Rectangle())
-          }.buttonStyle(TileStyle())
-        }
-      }
-      Spacer(minLength: 0)
-    }
+            }.buttonStyle(ActionStyle()).padding(.top, 6)
+              .keyboardShortcut("s", modifiers: [.command, .shift])
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          LightningField().frame(width: 225)
+        }.padding(.horizontal, 28).padding(.vertical, 22).frame(minHeight: 250)
+          .background(Color(0xeff2da), in: RoundedRectangle(cornerRadius: 22))
+          .clipShape(RoundedRectangle(cornerRadius: 22))
+        GrowthBanner()
+        HStack {
+          Text("At a glance").sectionTitle()
+          Spacer()
+          Button {
+            model.go(.monitor)
+          } label: {
+            HStack(spacing: 6) {
+              Text("Open system monitor")
+              Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+            }
+          }.foregroundStyle(Color.sea).font(.system(size: 11.5, weight: .medium))
+        }.padding(.top, 22).padding(.bottom, 12)
+        Metrics()
+        HStack {
+          Text("A place for everything").sectionTitle()
+          Spacer()
+          Text("A few good places to start").font(.system(size: 11)).foregroundStyle(Color.muted)
+        }.padding(.top, 22).padding(.bottom, 12)
+        HStack(spacing: 0) {
+          ForEach(Array(quick.enumerated()), id: \.element.0) { index, tool in
+            Button {
+              model.go(tool.0)
+            } label: {
+              HStack(spacing: 10) {
+                Image(systemName: tool.0.symbol).font(.system(size: 17, weight: .regular))
+                  .foregroundStyle(Color.sea).frame(width: 32, height: 38)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(tool.0.rawValue).font(.system(size: 12.5, weight: .semibold))
+                  Text(tool.1).font(.system(size: 10.5)).foregroundStyle(Color.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.system(size: 10))
+                  .foregroundStyle(Color.muted)
+              }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 62)
+                .contentShape(Rectangle())
+            }.buttonStyle(TileStyle())
+            if index < quick.count - 1 {
+              Rectangle().fill(Color.divider).frame(width: 1, height: 34).padding(.horizontal, 3)
+            }
+          }
+        }.padding(6).panel()
+        HStack(spacing: 5) {
+          Image(systemName: "checkmark.circle").foregroundStyle(Color.sea)
+          Text("Nothing moves without your review.")
+          Spacer()
+          if let last = model.lastScan {
+            Text("Last scan · " + last.formatted(date: .abbreviated, time: .omitted))
+          } else {
+            Text("Ready for your first scan")
+          }
+        }.font(.system(size: 10.5)).foregroundStyle(Color.muted).padding(.top, 13)
+      }.padding(.bottom, 1)
+    }.scrollIndicators(.hidden)
   }
 }
 
 struct Monitor: View {
+  @State private var resources = false
+  @State private var maintenance = false
   @AppStorage("companion") var companion = false
   @EnvironmentObject var stats: Stats
   var body: some View {
@@ -188,7 +230,8 @@ struct Monitor: View {
         HStack {
           Text("CPU activity").sectionTitle()
           Spacer()
-          Text("Recent samples").foregroundStyle(Color.muted)
+          Text(stats.samples.isEmpty ? "Sampling…" : "\(stats.samples.count) of 60 samples")
+            .monospacedDigit().foregroundStyle(Color.muted)
         }
         Canvas { ctx, frame in
           var chart = Path()
@@ -206,19 +249,26 @@ struct Monitor: View {
             if i == 0 { chart.move(to: p) } else { chart.addLine(to: p) }
           }
           ctx.stroke(chart, with: .color(.sea), lineWidth: 2)
-        }.frame(height: 160)
+        }.frame(height: 160).accessibilityLabel("CPU activity")
+          .accessibilityValue(
+            stats.samples.last?.formatted(.percent.precision(.fractionLength(0))) ?? "Sampling")
         Text("Sampled every 2 seconds while this monitor is active. Memory use is an estimate.")
           .foregroundStyle(Color.muted)
       }.padding(22).panel()
       HStack {
-        Text(ProcessInfo.processInfo.operatingSystemVersionString).foregroundStyle(Color.muted)
+        Button("Resource Detective") { resources = true }.buttonStyle(.bordered)
+          .sheet(isPresented: $resources) { MenuResourcePanel() }
+        Button("Maintenance") { maintenance = true }.buttonStyle(.bordered)
+          .sheet(isPresented: $maintenance) { SystemCare() }
         Spacer()
         Button("Open Activity Monitor") {
           NSWorkspace.shared.open(
             URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
         }.buttonStyle(ActionStyle())
       }
-      Spacer()
+      Text(ProcessInfo.processInfo.operatingSystemVersionString).font(.caption).foregroundStyle(
+        Color.muted)
+      Spacer(minLength: 0)
     }
   }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor final class GuardModel: ObservableObject {
   @Published var enabled = Background.enabled(Background.guardLabel)
+  @Published private(set) var changing = false
   @Published var message = ""
   @Published var findings = [Finding]()
   @Published var confirm = false
@@ -14,9 +15,11 @@ import SwiftUI
       let alerts = try? JSONDecoder().decode([Finding].self, from: data)
     {
       findings = alerts
+    } else if !FileManager.default.fileExists(atPath: Background.alerts.path) {
+      findings = []
     }
     guard enabled else {
-      message = "Monitor executable files, scripts, installers and Downloads while signed in."
+      message = "Choose focused monitoring or check all file types while signed in."
       return
     }
     if let data = try? Data(contentsOf: Background.guardState),
@@ -24,26 +27,34 @@ import SwiftUI
     {
       message =
         (Date().timeIntervalSince(state.last) > 150 ? "No recent heartbeat · " : "")
+        + (state.expanded == true ? "All file types · " : "Focused · ")
         + "\(state.scanned) scanned · \(state.skipped) skipped · \(state.dropped) event gaps · \(state.errors) errors"
     } else {
       message = "Waiting for monitor…"
     }
   }
-  func set(_ next: Bool) {
-    do {
-      try Background.configure(
-        Background.guardLabel, "file-monitor", enable: next,
-        settings: ["RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 30])
-      error = ""
-    } catch { self.error = error.localizedDescription }
-    enabled = Background.enabled(Background.guardLabel)
-    refresh()
+  func set(_ next: Bool, expanded: Bool = false) {
+    guard !changing, enabled != next else { return }
+    changing = true
+    error = ""
+    Task {
+      do {
+        try await Task.detached(priority: .utility) {
+          try Background.configure(
+            Background.guardLabel, "file-monitor", enable: next,
+            settings: ["RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 30],
+            arguments: expanded ? ["--all-files"] : [])
+        }.value
+      } catch { self.error = error.localizedDescription }
+      enabled = Background.enabled(Background.guardLabel)
+      changing = false
+      refresh()
+    }
   }
 }
 struct GuardView: View {
   @Environment(\.scenePhase) var phase
   @EnvironmentObject var guardModel: GuardModel
-  @EnvironmentObject var protection: Protection
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
       Toggle(
@@ -51,9 +62,12 @@ struct GuardView: View {
         isOn: Binding(
           get: { guardModel.enabled },
           set: { if $0 { guardModel.confirm = true } else { guardModel.set(false) } })
-      ).toggleStyle(.switch).fontWeight(.medium)
-      Text(guardModel.error.isEmpty ? guardModel.message : guardModel.error).font(.callout)
-        .foregroundStyle(Color.muted)
+      ).toggleStyle(.switch).fontWeight(.medium).disabled(guardModel.changing)
+      Text(
+        guardModel.changing
+          ? "Updating monitor…" : guardModel.error.isEmpty ? guardModel.message : guardModel.error
+      ).font(.callout)
+        .foregroundStyle(guardModel.error.isEmpty ? Color.muted : Color.caution)
       Text("Scans accessible changes after writes. It cannot block execution.").font(.callout)
         .foregroundStyle(Color.muted)
     }.task(id: phase == .active && guardModel.enabled) {
@@ -65,24 +79,23 @@ struct GuardView: View {
     }
     .alert("Enable background monitoring?", isPresented: $guardModel.confirm) {
       Button("Cancel", role: .cancel) {}
-      Button("Enable") {
-        guardModel.set(true)
-        if guardModel.enabled && protection.watching { protection.toggle(false) }
-      }
+      Button("Focused") { guardModel.set(true) }
+      Button("All File Types") { guardModel.set(true, expanded: true) }
     } message: {
       Text(
-        "A user launch agent watches the startup disk while signed in, including when McClean is closed. It checks eligible files up to 256 MiB against local rules. Matches are stored locally and open McClean for review. Disable before moving the app."
+        "Focused checks Downloads, executables, scripts, installers and common document types. All File Types also checks other accessible files and may use more CPU during builds.\n\nA login job checks changes up to 256 MiB while signed in, even when the app is closed. Matches are stored locally and open the app for review. Disable before moving the app."
       )
     }
   }
 }
 struct GuardBanner: View {
   @EnvironmentObject var guardModel: GuardModel
+  @State private var clear = false
   var body: some View {
-    Group {
+    HStack(spacing: 0) {
       if !guardModel.findings.isEmpty {
         Button("Review \(guardModel.findings.count) background matches") { guardModel.show = true }
-          .buttonStyle(ActionStyle(color: Color(0xa44018))).padding()
+          .buttonStyle(ActionStyle(color: .caution)).padding()
       }
     }.onReceive(
       DistributedNotificationCenter.default().publisher(
@@ -98,31 +111,39 @@ struct GuardBanner: View {
           "Do not open suspicious files. Rescan the containing folder to review and move a file to Trash."
         ).fixedSize(horizontal: false, vertical: true)
         ScrollView {
-          ForEach(guardModel.findings) { entry in
-            HStack {
-              VStack(alignment: .leading, spacing: 5) {
-                Text(entry.kind).fontWeight(.medium)
-                Text(entry.path).textSelection(.enabled)
-              }
-              Spacer()
-              Button("Reveal") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.path)])
-              }
-            }.padding(10)
+          LazyVStack {
+            ForEach(guardModel.findings) { entry in
+              HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                  Text(entry.kind).fontWeight(.medium)
+                  Text(entry.path).textSelection(.enabled)
+                }
+                Spacer()
+                RevealButton(url: URL(fileURLWithPath: entry.path))
+              }.padding(10)
+            }
           }
-        }
+        }.listSurface()
+        if !guardModel.error.isEmpty { Text(guardModel.error).foregroundStyle(Color.caution) }
         HStack {
-          Button("Clear match history") {
-            do {
-              try Background.store(Data("[]".utf8), at: Background.alerts)
-              guardModel.findings = []
-              guardModel.show = false
-            } catch { guardModel.error = error.localizedDescription }
-          }
+          Button("Clear match history…") { clear = true }
+            .alert("Clear all recorded matches?", isPresented: $clear) {
+              Button("Cancel", role: .cancel) {}
+              Button("Clear History", role: .destructive) {
+                do {
+                  try Background.store(Data("[]".utf8), at: Background.alerts)
+                  guardModel.findings = []
+                  guardModel.show = false
+                } catch { guardModel.error = error.localizedDescription }
+              }
+            } message: {
+              Text("Files on disk will stay in place.")
+            }
           Spacer()
-          Button("Done") { guardModel.show = false }
+          Button("Done") { guardModel.show = false }.buttonStyle(ActionStyle()).keyboardShortcut(
+            .defaultAction)
         }
-      }.frame(width: 560, height: 340).padding(24)
+      }.frame(width: 560, height: 340).padding(24).sheetSurface()
     }
   }
 }

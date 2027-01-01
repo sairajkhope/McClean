@@ -1,0 +1,271 @@
+{
+  "date": "2026-12-31",
+  "platform": "Apple M3 Max, 64 GiB, macOS 27.2.1 arm64",
+  "build": "Lightning McClean 0.5.0 release candidate",
+  "fixture": {
+    "projects": 16,
+    "payload_files": 65536,
+    "file_bytes": 4096,
+    "empty_markers": 48,
+    "total_bytes": 268435456
+  },
+  "desktop": {
+    "interval_seconds": 1,
+    "samples": 21,
+    "scope": "main process, post-scan results",
+    "Lightning McClean 0.5.0": {
+      "median_rss_KiB": 135264,
+      "median_footprint_KiB": 51504,
+      "cpu_seconds": 0.02
+    },
+    "CleanMyMac 5.8.0": {
+      "median_rss_KiB": 395632,
+      "median_footprint_KiB": 279985,
+      "cpu_seconds": 1.35
+    }
+  },
+  "background": {
+    "seconds": 60,
+    "active_hz": 5,
+    "writes": 1920,
+    "scanned": 1921,
+    "dropped": 0,
+    "skipped": 0,
+    "errors": 0,
+    "elapsed_with_drain": 60.0,
+    "idle_samples": 21,
+    "live_update_preview": true,
+    "idle": {
+      "rss": {
+        "median_KiB": 73616,
+        "peak_KiB": 76272,
+        "missing_samples": 0
+      },
+      "footprint": {
+        "median_KiB": 14736,
+        "peak_KiB": 15552,
+        "missing_samples": 0
+      }
+    },
+    "active": {
+      "rss": {
+        "median_KiB": 107328.0,
+        "peak_KiB": 265056,
+        "missing_samples": 0
+      },
+      "footprint": {
+        "median_KiB": 43024.0,
+        "peak_KiB": 161209,
+        "missing_samples": 4
+      }
+    },
+    "at_rss_peak_KiB": {
+      "menu": 66432,
+      "monitor": 7728,
+      "monitor/scanner": 32640,
+      "updates": 9200,
+      "updates/npm outdated": 149056
+    }
+  },
+  "cli": {
+    "space": {
+      "median_wall_ms": 49.14,
+      "median_peak_rss_bytes": 3489792,
+      "runs": [
+        {
+          "ms": 76.11,
+          "max_rss": 3457024,
+          "cpu": 0.26
+        },
+        {
+          "ms": 52.64,
+          "max_rss": 3489792,
+          "cpu": 0.17
+        },
+        {
+          "ms": 48.33,
+          "max_rss": 3489792,
+          "cpu": 0.15
+        },
+        {
+          "ms": 48.57,
+          "max_rss": 3522560,
+          "cpu": 0.16
+        },
+        {
+          "ms": 48.16,
+          "max_rss": 3457024,
+          "cpu": 0.15
+        },
+        {
+          "ms": 49.14,
+          "max_rss": 3489792,
+          "cpu": 0.16
+        },
+        {
+          "ms": 59.4,
+          "max_rss": 3538944,
+          "cpu": 0.2
+        }
+      ]
+    },
+    "search": {
+      "median_wall_ms": 151.62,
+      "median_peak_rss_bytes": 2621440,
+      "runs": [
+        {
+          "ms": 194.5,
+          "max_rss": 2621440,
+          "cpu": 0.18
+        },
+        {
+          "ms": 151.42,
+          "max_rss": 2621440,
+          "cpu": 0.14
+        },
+        {
+          "ms": 150.22,
+          "max_rss": 2621440,
+          "cpu": 0.14
+        },
+        {
+          "ms": 151.62,
+          "max_rss": 2621440,
+          "cpu": 0.14
+        },
+        {
+          "ms": 153.37,
+          "max_rss": 2637824,
+          "cpu": 0.14
+        },
+        {
+          "ms": 151.92,
+          "max_rss": 2621440,
+          "cpu": 0.14
+        },
+        {
+          "ms": 149.6,
+          "max_rss": 2605056,
+          "cpu": 0.14
+        }
+      ]
+    },
+    "large": {
+      "median_wall_ms": 152.45,
+      "median_peak_rss_bytes": 2637824,
+      "runs": [
+        {
+          "ms": 167.95,
+          "max_rss": 2637824,
+          "cpu": 0.16
+        },
+        {
+          "ms": 152.45,
+          "max_rss": 2637824,
+          "cpu": 0.14
+        },
+        {
+          "ms": 151.8,
+          "max_rss": 2637824,
+          "cpu": 0.14
+        },
+        {
+          "ms": 152.3,
+          "max_rss": 2637824,
+          "cpu": 0.14
+        },
+        {
+          "ms": 160.14,
+          "max_rss": 2654208,
+          "cpu": 0.15
+        },
+        {
+          "ms": 149.6,
+          "max_rss": 2637824,
+          "cpu": 0.14
+        },
+        {
+          "ms": 154.33,
+          "max_rss": 2637824,
+          "cpu": 0.14
+        }
+      ]
+    }
+  },
+  "duplicates": {
+    "same header": {
+      "0.5.0": {
+        "median_wall_ms": 8.88,
+        "median_peak_rss_MiB": 3.39
+      },
+      "0.4.4": {
+        "median_wall_ms": 41.74,
+        "median_peak_rss_MiB": 3.83
+      }
+    },
+    "small pairs": {
+      "0.5.0": {
+        "median_wall_ms": 80.78,
+        "median_peak_rss_MiB": 7.83
+      },
+      "0.4.4": {
+        "median_wall_ms": 135.25,
+        "median_peak_rss_MiB": 15.47
+      }
+    },
+    "unique sizes": {
+      "0.5.0": {
+        "median_wall_ms": 29.47,
+        "median_peak_rss_MiB": 5.81
+      },
+      "0.4.4": {
+        "median_wall_ms": 30.68,
+        "median_peak_rss_MiB": 15.53
+      }
+    },
+    "distinct headers": {
+      "0.5.0": {
+        "median_wall_ms": 8.47,
+        "median_peak_rss_MiB": 3.36
+      },
+      "0.4.4": {
+        "median_wall_ms": 8.55,
+        "median_peak_rss_MiB": 3.64
+      }
+    }
+  },
+  "filtering": {
+    "rows": 32768,
+    "queries": [
+      "file-1",
+      "file-12",
+      "file-123",
+      "file-1234"
+    ],
+    "indexed_median_ms": [
+      8.5483,
+      0.3947,
+      0.042,
+      0.0087
+    ],
+    "localized_median_ms": [
+      30.1568,
+      30.5993,
+      30.8071,
+      30.8915
+    ]
+  },
+  "historical": {
+    "date": "2026-12-23",
+    "main_process_median_rss_MiB": {
+      "McClean 0.4.0": 130.4,
+      "CleanMyMac 5.7.7": 264.7,
+      "CleanMyMac X 4.15.15": 351.4
+    },
+    "cli_median_wall_ms": {
+      "McClean 0.4.0 space": 103.81,
+      "Mole 1.77.0 fresh analyze": 170.52,
+      "Mole 1.77.0 cached analyze": 98.44
+    }
+  }
+}

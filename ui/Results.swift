@@ -6,32 +6,56 @@ extension Array where Element == Item {
 struct Results: View {
   @EnvironmentObject var model: Model
   var page: Page { model.page }
+  @State private var extra = false
+  private var hasModes: Bool { [.duplicates, .apps, .cleanup].contains(page) }
+  private var standard: Bool { !extra && (page != .developer || model.devScope < 2) }
+  private var modeNames: [String] {
+    switch page {
+    case .duplicates: ["Exact files", "Similar photos"]
+    case .apps: ["Installed", "Leftovers"]
+    default: ["Standard", "Deep cleanup"]
+    }
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        if page == .smart {
-          Button {
-            model.go(.home)
-          } label: {
-            Image(systemName: "arrow.left").font(.title2)
-          }.help("Back to Overview")
-        }
         Text(page.rawValue).heading()
         Spacer()
+        if hasModes {
+          Picker(
+            "Mode",
+            selection: Binding(
+              get: { extra },
+              set: { next in
+                if next { model.cancelScan() }
+                extra = next
+                if !next && model.report == nil && page != .duplicates { model.scan() }
+              })
+          ) {
+            Text(modeNames[0]).tag(false)
+            Text(modeNames[1]).tag(true)
+          }.labelsHidden().pickerStyle(.segmented).fixedSize()
+        }
+        if page.review && standard { ExclusionButton() }
+        if page == .space && model.report != nil && !model.scanning {
+          Button("Full Scan") { model.scan(full: true) }.buttonStyle(.bordered)
+            .help("Check everything again without using saved folder sizes")
+        }
         if model.scanning {
           Button("Cancel") { model.cancelScan() }.buttonStyle(.bordered).keyboardShortcut(
             .cancelAction)
-        } else if page != .developer || model.devScope != 2 {
+        } else if standard {
           Button {
             model.scan()
           } label: {
             Label(
               model.report == nil ? "Scan" : "Rescan",
               systemImage: model.report == nil ? "viewfinder" : "arrow.clockwise")
-          }.buttonStyle(ActionStyle()).keyboardShortcut("r", modifiers: .command)
+          }.buttonStyle(ActionStyle()).keyboardShortcut("r", modifiers: .command).disabled(
+            model.driveUnavailable)
         }
       }
-      if page != .developer {
+      if page != .developer && !extra {
         Text(page.description).font(.system(size: 14)).foregroundStyle(Color.muted)
       }
       if page == .malware { ProtectionOptions() }
@@ -42,10 +66,11 @@ struct Results: View {
             Text("Projects").tag(0)
             Text("AI models").tag(1)
             Text("Docker").tag(2)
+            Text("Environments").tag(3)
           }.labelsHidden().pickerStyle(.segmented).fixedSize()
 
           Spacer()
-          if model.devScope != 2 {
+          if model.devScope < 2 {
             Picker("Modified", selection: $model.devAge) {
               Text("Any time").tag(0)
               ForEach([30, 90, 180], id: \.self) { Text("Over \($0) days ago").tag($0) }
@@ -57,65 +82,93 @@ struct Results: View {
             .foregroundStyle(Color.muted)
         }
       }
-      if page.folder && (page != .developer || model.devScope == 0) {
+      if !extra && page.folder && !model.driveUnavailable
+        && (page != .developer || model.devScope == 0)
+      {
         HStack {
+          if page == .space && model.canGoBack {
+            Button {
+              model.back()
+            } label: {
+              Image(systemName: "chevron.left").frame(width: 24, height: 24)
+            }
+            .buttonStyle(TileStyle()).help("Back to previous results").accessibilityLabel(
+              "Back to previous results"
+            )
+            .keyboardShortcut("[", modifiers: .command)
+          }
           if page == .space && model.folder.path != "/" {
             Button {
-              model.folder.deleteLastPathComponent()
-              model.scan(refresh: false)
+              model.explore(model.folder.deletingLastPathComponent())
             } label: {
               Image(systemName: "arrow.up")
-            }.help("Scan parent folder")
+            }.help("Open parent folder").accessibilityLabel("Open parent folder")
           }
           Image(systemName: "folder.fill").foregroundStyle(Color.sea)
-          Text(shortPath(model.folder.path)).lineLimit(1).truncationMode(.middle)
+          Text(shortPath(model.scanFolder.path)).lineLimit(1).truncationMode(.middle).help(
+            model.scanFolder.path)
+          if model.showingSnapshot && !model.scanning {
+            Text("Previous scan").font(.caption).foregroundStyle(Color.muted).help(
+              "Rescan to include recent changes.")
+          }
           Spacer()
           if page == .large {
-            Picker("At least", selection: $model.threshold) {
+            Picker(
+              "At least", selection: Binding(get: { model.threshold }, set: model.setThreshold)
+            ) {
               ForEach([10, 50, 100, 500, 1000, 5000], id: \.self) { n in
                 Text(size(Int64(n) * 1_000_000)).tag(n)
               }
-            }.frame(width: 155).onChange(of: model.threshold) { _, _ in model.clear() }
+            }.frame(width: 155)
           }
           Button("Choose Folder…") { model.chooseFolder() }.buttonStyle(.bordered)
-        }.padding(12).background(Color(0xf3f7f9), in: RoundedRectangle(cornerRadius: 10)).disabled(
+        }.padding(12).background(Color.wash, in: RoundedRectangle(cornerRadius: 10)).disabled(
           model.scanning)
       }
-      if page == .developer && model.devScope == 2 {
+      if extra {
+        if page == .duplicates { SimilarPhotos() } else { DeepCleanup(orphans: page == .apps) }
+      } else if page == .developer && model.devScope == 3 {
+        EnvironmentManager()
+      } else if page == .developer && model.devScope == 2 {
         DockerView()
+      } else if model.driveUnavailable {
+        WorkflowState(
+          symbol: "icloud", title: model.loadingDrives ? "Checking drives…" : "No synced drives",
+          detail: model.loadingDrives
+            ? "" : "Set up a drive in Finder and refresh, or browse a provider directly.",
+          loading: model.loadingDrives
+        )
+        .fixedSize(horizontal: false, vertical: true).padding(.top, 60)
+        if !model.loadingDrives {
+          Button("Open Cloud Accounts") { model.go(.remote) }.buttonStyle(ActionStyle()).frame(
+            maxWidth: .infinity)
+        }
+        Spacer()
       } else if model.scanning {
-        VStack(spacing: 16) {
-          ProgressView().controlSize(.large)
-          Text("Scanning…").sectionTitle()
-          Text(
-            model.visited == 0
-              ? "Checking files on this Mac" : "\(model.visited.formatted())+ entries checked"
-          ).foregroundStyle(Color.muted)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        WorkflowState(
+          symbol: page.symbol, title: "Scanning…",
+          detail: model.visited == 0
+            ? "Checking files on this Mac" : "\(model.visited.formatted())+ entries checked",
+          loading: true)
       } else if let report = model.report {
         Review(report: report)
       } else if page == .developer && model.devScope == 0 {
         ProjectGuide()
       } else {
-        VStack(spacing: 14) {
-          Image(systemName: page.symbol).font(.system(size: 42)).foregroundStyle(Color.sea)
-          Text(
-            page == .developer && model.devScope == 1
-              ? "Ready to scan model caches"
-              : page.folder ? "Ready to scan \(model.folder.lastPathComponent)" : "Ready to scan"
-          )
-          .sectionTitle().lineLimit(1)
-          Text(
-            page == .duplicates
-              ? "Files are compared locally using SHA-256." : "Scanning won’t change any files."
-          ).foregroundStyle(Color.muted)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        WorkflowState(
+          symbol: page.symbol,
+          title: page == .developer && model.devScope == 1
+            ? "Ready to scan model caches"
+            : page.folder ? "Ready to scan " + model.folder.lastPathComponent : "Ready to scan",
+          detail: page == .duplicates
+            ? "Files are compared locally using SHA-256." : "Scanning won’t change any files.")
       }
     }
   }
 }
 
 struct Review: View {
+  @State private var showMap = false
   @EnvironmentObject var model: Model
   let report: Report
   var body: some View {
@@ -128,15 +181,22 @@ struct Review: View {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 2) {
           if model.page != .startup {
-            Text(size(total)).font(.system(size: 21, weight: .semibold, design: .rounded))
+            Text(size(total)).font(.system(size: 21, weight: .semibold))
               .monospacedDigit()
           }
           Text(rows.count == 1 ? "1 item shown" : "\(rows.count.formatted()) items shown")
             .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.muted)
         }.fixedSize()
         Spacer(minLength: 0)
+        if model.page == .space {
+          Picker("View", selection: $showMap) {
+            Label("List", systemImage: "list.bullet").tag(false)
+            Label("Map", systemImage: "rectangle.3.group").tag(true)
+          }.pickerStyle(.segmented).labelsHidden().frame(width: 128)
+        }
         if !groupNumbers.isEmpty {
-          Text("\(groupNumbers.count) groups").foregroundStyle(Color.muted)
+          Text(groupNumbers.count == 1 ? "1 group" : "\(groupNumbers.count) groups")
+            .foregroundStyle(Color.muted)
           Button("Select extra copies") { model.selectCopies() }.buttonStyle(.bordered)
         }
         if !index.selectable.isEmpty {
@@ -151,39 +211,31 @@ struct Review: View {
             }
           }.labelsHidden().frame(width: 155)
         }
-        HStack {
-          Image(systemName: "magnifyingglass")
-          TextField("Search paths", text: $model.query).textFieldStyle(.plain)
-          if !model.query.isEmpty {
-            Button {
-              model.query = ""
-            } label: {
-              Image(systemName: "xmark.circle.fill")
-            }
-          }
-        }.padding(8).frame(width: 175).background(
-          Color(0xf2f5f7), in: RoundedRectangle(cornerRadius: 8))
+        SearchBox(prompt: "Search paths or types", query: $model.query).frame(width: 175)
       }
       if rows.isEmpty {
-        VStack(spacing: 12) {
-          Image(
-            systemName: report.items.isEmpty
-              ? "checkmark.circle" : "line.3.horizontal.decrease.circle"
+        VStack(spacing: 0) {
+          WorkflowState(
+            symbol: report.items.isEmpty ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
+            title: !report.items.isEmpty
+              ? "No matches for these filters"
+              : model.receipt != nil
+                ? "No items left in these results"
+                : model.reviewPage == .malware
+                  ? "No rule matches in scanned files" : "No matching items found",
+            detail: !report.items.isEmpty
+              ? "Try a different search or reset your filters."
+              : model.reviewPage == .malware
+                ? "This does not rule out malware. Skipped files were not assessed."
+                : report.skipped > 0 ? "Some items could not be checked." : "This scan is complete."
           )
-          .font(.system(size: 32)).foregroundStyle(Color.sea)
-          Text(
-            report.items.isEmpty && model.page == .malware && model.receipt == nil
-              ? "No rule matches in the files scanned. This does not rule out malware."
-              : report.items.isEmpty
-                ? (model.receipt == nil
-                  ? "No matching items found in the scanned locations."
-                  : "No items left in these results.")
-                : "No matches for these filters."
-          ).foregroundStyle(Color.muted)
+          .fixedSize(horizontal: false, vertical: true)
           if !report.items.isEmpty {
             Button("Show all results") { model.resetFilters() }.buttonStyle(.bordered)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if model.page == .space && showMap {
+        StorageTreemap(rows: rows) { showMap = false }
       } else {
         ScrollView {
           LazyVStack(spacing: 0) {
@@ -192,7 +244,7 @@ struct Review: View {
               Divider()
             }
           }
-        }.clipShape(RoundedRectangle(cornerRadius: 14)).panel().id(model.filter)
+        }.listSurface().id(model.filter)
       }
       if let app = model.relatedApp {
         VStack(alignment: .leading, spacing: 6) {
@@ -201,10 +253,13 @@ struct Review: View {
               "\(app.name) · \(model.loadingRelated ? "Looking for related data…" : "Matching Library data (optional)")"
             ).fontWeight(.semibold)
             Spacer()
-            Text("May include personal data").foregroundStyle(.orange)
+            Text("May include personal data").foregroundStyle(Color.caution)
           }
           if model.related.isEmpty && !model.loadingRelated {
-            Text("No accessible exact bundle ID matches.").foregroundStyle(Color.muted)
+            Text(
+              model.relatedError.isEmpty
+                ? "No accessible exact bundle ID matches." : model.relatedError
+            ).foregroundStyle(model.relatedError.isEmpty ? Color.muted : Color.caution)
           }
           if !model.related.isEmpty {
             ScrollView {
@@ -215,6 +270,13 @@ struct Review: View {
       }
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
+          if let count = report.reused, count > 0 {
+            Label("Quick rescan · \(count) folders reused", systemImage: "bolt")
+              .font(.caption).foregroundStyle(Color.sea)
+              .help(
+                "Recent folder sizes may lag behind changes. Use Full Scan to remeasure every item."
+              )
+          }
           if let receipt = model.receipt {
             Label(receipt, systemImage: "checkmark.circle.fill").foregroundStyle(Color.sea)
               .font(.system(size: 12, weight: .semibold)).lineLimit(2)
@@ -246,7 +308,7 @@ struct Review: View {
               Text("\(selected.count) selected · \(size(selected.total))").fontWeight(.semibold)
                 .monospacedDigit()
               if hidden > 0 {
-                Text("\(hidden) hidden by filters").font(.caption).foregroundStyle(Color(0x9d5319))
+                Text("\(hidden) hidden by filters").font(.caption).foregroundStyle(Color.caution)
               }
             }.fixedSize()
           }
@@ -254,6 +316,24 @@ struct Review: View {
             selected.isEmpty || model.loadingRelated)
         }
       }
+    }
+  }
+}
+
+// Keep icon lookups out of checkbox updates. Lazy rows release their image with the list.
+private struct AppIcon: View {
+  let path: String
+  @State private var icon: NSImage?
+  var body: some View {
+    Group {
+      if let icon {
+        Image(nsImage: icon).resizable()
+      } else {
+        Image(systemName: "app").foregroundStyle(Color.sea)
+      }
+    }.frame(width: 32, height: 32).task(id: path) {
+      guard icon == nil, !Task.isCancelled else { return }
+      icon = NSWorkspace.shared.icon(forFile: path)
     }
   }
 }
@@ -280,6 +360,9 @@ struct FileRow: View {
       ? String(item.path.dropFirst(prefix.count)) : shortPath(item.path)
   }
   var hint: String {
+    if model.exclusions.blocks(item.path) {
+      return "Locked by a cleanup exclusion. Review Exclusions to change it."
+    }
     if model.stale.contains(item.id) {
       return "Changed since the scan. Rescan to check this item again."
     }
@@ -307,8 +390,7 @@ struct FileRow: View {
           title + " " + item.kind)
       }
       if item.kind == "Applications" {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(
-          width: 32, height: 32)
+        AppIcon(path: item.path)
       } else if project {
         Image(
           systemName: item.kind == "Rust builds"
@@ -316,10 +398,10 @@ struct FileRow: View {
         )
         .font(.system(size: 17, weight: .medium)).foregroundStyle(Color.sea)
         .frame(width: 34, height: 34).background(
-          Color(0xe5f4f1), in: RoundedRectangle(cornerRadius: 9))
+          Color.selected, in: RoundedRectangle(cornerRadius: 9))
       } else {
         Image(systemName: item.directory ? "folder.fill" : "doc.fill").foregroundStyle(
-          item.directory ? Color(0x58aee4) : Color(0x8b9daa)
+          item.directory ? Color.sea : Color.muted
         ).font(.system(size: 21)).frame(width: 28)
       }
       VStack(alignment: .leading, spacing: 5) {
@@ -330,7 +412,7 @@ struct FileRow: View {
       }
       Spacer(minLength: 6)
       if locked && model.page.review {
-        Image(systemName: "lock.fill").foregroundStyle(Color(0x996024)).help(hint)
+        Image(systemName: "lock.fill").foregroundStyle(Color.caution).help(hint)
           .accessibilityLabel(hint)
       }
       if model.page == .developer {
@@ -353,31 +435,27 @@ struct FileRow: View {
         Text(size(item.bytes)).fontWeight(.semibold).monospacedDigit().frame(
           width: 82, alignment: .trailing)
       }
-      Button {
-        reveal()
-      } label: {
-        Image(systemName: "magnifyingglass").frame(width: 22, height: 24)
-      }.help("Reveal in Finder").accessibilityLabel("Reveal in Finder").foregroundStyle(
-        hover ? Color.sea : Color.muted)
+      RevealButton(url: item.url)
       if canOpen {
         Button {
-          model.folder = item.url
-          model.scan(refresh: false)
+          model.explore(item.url)
         } label: {
           Image(systemName: "chevron.right")
-        }.help("Explore folder")
+        }.help("Explore folder").accessibilityLabel("Explore " + title)
       }
     }.padding(.horizontal, 14).frame(height: 60)
-      .background(chosen ? Color(0xe6f7f2) : hover ? Color(0xf5f9fa) : .clear)
+      .background(chosen ? Color.selected : hover ? Color.paper : .clear)
       .overlay(alignment: .leading) { if chosen { Rectangle().fill(Color.sea).frame(width: 3) } }
       .contentShape(Rectangle()).onHover { hover = $0 }
       .onTapGesture {
         if canOpen {
-          model.folder = item.url
-          model.scan(refresh: false)
+          model.explore(item.url)
         } else if model.page.review {
           if locked {
-            model.notice = Notice(title: "Review in Finder", body: hint)
+            model.notice = Notice(
+              title: model.exclusions.blocks(item.path)
+                ? "Excluded from cleanup" : "Review in Finder",
+              body: hint)
           } else {
             model.toggle(item)
           }
@@ -390,6 +468,14 @@ struct FileRow: View {
         Button("Copy Path") {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(item.path, forType: .string)
+        }
+        if model.page.review {
+          Divider()
+          if model.exclusions.blocks(item.path) {
+            Button("Manage Exclusions…") { model.showExclusions = true }
+          } else {
+            Button("Exclude from Cleanup") { model.exclude([item.path]) }
+          }
         }
       }
   }
@@ -407,7 +493,7 @@ struct Confirmation: View {
             ? "Move synced files to Trash on all devices?"
             : targets.count == 1 ? "Move 1 item to Trash?" : "Move \(targets.count) items to Trash?"
       )
-      .font(.title2.bold())
+      .sectionTitle()
       Text(
         model.evicting
           ? "Only fully uploaded, current iCloud files will have their local copy removed. Download them again from Finder."
@@ -428,7 +514,7 @@ struct Confirmation: View {
             HStack(alignment: .top) {
               Text(item.path).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
               Spacer()
-              Text(size(item.bytes)).foregroundStyle(.secondary)
+              Text(size(item.bytes)).foregroundStyle(Color.muted)
             }
             Divider()
           }
@@ -437,9 +523,9 @@ struct Confirmation: View {
       Text(
         model.evicting
           ? "Estimated local size · \(size(targets.total))"
-          : "Estimated size · \(size(targets.total)). McClean won’t empty Trash."
+          : "Estimated size · \(size(targets.total)). Lightning McClean won’t empty Trash."
       ).foregroundStyle(
-        .secondary)
+        Color.muted)
       HStack {
         Spacer()
         Button("Cancel") { model.confirm = false }.keyboardShortcut(.cancelAction)
@@ -448,8 +534,8 @@ struct Confirmation: View {
             ? "Remove Downloads" : model.synced ? "Move Synced Files to Trash" : "Move to Trash",
           role: .destructive
         ) { model.trash() }.buttonStyle(
-          ActionStyle(color: Color(0xb43838)))
+          ActionStyle(color: Color.destructive))
       }
-    }.padding(24).frame(width: 560).preferredColorScheme(.light)
+    }.padding(24).frame(width: 560).sheetSurface()
   }
 }

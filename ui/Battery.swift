@@ -21,7 +21,10 @@ struct PowerReport: Sendable {
       let key = String(name.prefix(100))
       var value = blockers[key] ?? Blocker(id: key)
       value.events += 1
-      if let time = line.matches(of: #/ (\d+):(\d{2}):(\d{2}) /#).last {
+      let body =
+        line.prefix(10).contains("-") && line.first?.isNumber == true
+        ? line.dropFirst(19) : line[...]
+      if let time = body.firstMatch(of: #/\s(\d+):(\d{2}):(\d{2})(?:\s|$)/#) {
         let hours = min(100_000, Int(time.1) ?? 0)
         let minutes = Int(time.2) ?? 0
         let secs = hours * 3600 + minutes * 60 + (Int(time.3) ?? 0)
@@ -111,6 +114,7 @@ struct PowerReport: Sendable {
 
 struct BatteryView: View {
   @State private var report = PowerReport()
+  @State private var night: PowerReport?
   @State private var overnight = false
   @State private var loading = false
   @State private var error = ""
@@ -123,8 +127,11 @@ struct BatteryView: View {
         Picker("Period", selection: $overnight) {
           Text("Right now").tag(false)
           Text("Last night").tag(true)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 220).disabled(loading)
-        Button("Refresh") { reload = UUID() }.buttonStyle(.bordered).disabled(loading)
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
+        Button("Refresh") {
+          if overnight { night = nil }
+          reload = UUID()
+        }.buttonStyle(ActionStyle()).disabled(loading)
       }
       Text(
         overnight
@@ -132,9 +139,9 @@ struct BatteryView: View {
           : "These processes have asked macOS to stay awake. Review unexpected activity before quitting an app."
       ).foregroundStyle(Color.muted)
       if loading {
-        ProgressView("Reading local power events…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        WorkflowState(symbol: "bolt", title: "Reading power events…", detail: "", loading: true)
       } else if !error.isEmpty {
-        Text(error).foregroundStyle(.orange)
+        WorkflowState(symbol: "bolt", title: "Power data unavailable", detail: error)
       } else {
         HStack(spacing: 18) {
           Image(systemName: overnight ? "moon.stars.fill" : "bolt.fill").font(.largeTitle)
@@ -148,7 +155,11 @@ struct BatteryView: View {
               }
               Text("\(report.wakes) wake events" + (report.sampledAC ? " · includes AC power" : ""))
             } else {
-              Text("\(report.blockers.count) processes with sleep requests").sectionTitle()
+              Text(
+                report.blockers.count == 1
+                  ? "1 process with sleep requests"
+                  : "\(report.blockers.count) processes with sleep requests"
+              ).sectionTitle()
             }
           }
           Spacer()
@@ -156,7 +167,7 @@ struct BatteryView: View {
             NSWorkspace.shared.open(
               URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
           }.buttonStyle(.bordered)
-        }.padding(18).background(Color(0xe9f8f5), in: RoundedRectangle(cornerRadius: 14))
+        }.padding(18).background(Color.selected, in: RoundedRectangle(cornerRadius: 14))
         Text(overnight ? "Longest reported sleep request by process" : "Current sleep requests")
           .sectionTitle()
         ScrollView {
@@ -169,7 +180,8 @@ struct BatteryView: View {
                 Image(systemName: "cpu").foregroundStyle(Color.muted)
                 Text(row.id).fontWeight(.medium).lineLimit(1)
                 Spacer()
-                Text("\(row.events) records").foregroundStyle(Color.muted)
+                Text(row.events == 1 ? "1 record" : "\(row.events) records").foregroundStyle(
+                  Color.muted)
                 Text(
                   row.longest > 0
                     ? Duration.seconds(row.longest).formatted(.time(pattern: .hourMinuteSecond))
@@ -179,7 +191,7 @@ struct BatteryView: View {
               Divider()
             }
           }
-        }.panel()
+        }.listSurface()
         Text(
           "Requests can overlap and recur in the log. They suggest possible causes of drain. Per-app energy use isn’t measured."
         ).foregroundStyle(Color.muted)
@@ -188,11 +200,22 @@ struct BatteryView: View {
       let past = overnight
       loading = true
       error = ""
+      if past, let night {
+        report = night
+        loading = false
+        return
+      }
       let job = Task.detached(priority: .utility) { try PowerReport.load(overnight: past) }
       do {
-        report = try await withTaskCancellationHandler(
+        let result = try await withTaskCancellationHandler(
           operation: { try await job.value }, onCancel: { job.cancel() })
-      } catch { self.error = error.localizedDescription }
+        guard !Task.isCancelled else { return }
+        report = result
+        if past { night = result }
+      } catch {
+        guard !Task.isCancelled else { return }
+        self.error = error.localizedDescription
+      }
       loading = false
     }
   }

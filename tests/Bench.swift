@@ -19,7 +19,7 @@ import SwiftUI
     NSApplication.shared.setActivationPolicy(.accessory)
   }
   var body: some Scene {
-    MenuBarExtra("McClean Benchmark", systemImage: "speedometer") {
+    MenuBarExtra("Lightning McClean Benchmark", systemImage: "speedometer") {
       Companion(model: model, monitor: monitor, updates: updates)
     }.menuBarExtraStyle(.window)
   }

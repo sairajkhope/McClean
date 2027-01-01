@@ -28,6 +28,7 @@ fi
 for binary in file-monitor daily-updates scanner; do
   sign "$app/Contents/MacOS/$binary"
 done
+sign "$app/Contents/Helpers/LightningMenu.app"
 sign "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 # Loading the CLI catches library-validation errors that codesign alone misses.

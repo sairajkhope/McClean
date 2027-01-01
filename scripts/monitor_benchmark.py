@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
-MONITOR = BASE / "build/McClean.app/Contents/MacOS/file-monitor"
+MONITOR = BASE / "build/Lightning McClean.app/Contents/MacOS/file-monitor"
 
 
 def sample(process):

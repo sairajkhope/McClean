@@ -1,11 +1,16 @@
 import SwiftUI
 
 struct HistoryView: View {
+  @Environment(\.scenePhase) private var phase
+  @State private var rules = [GrowthRule]()
+  @State private var editRule = false
+  private var rule: GrowthRule? { rules.first { $0.root == path } }
   @AppStorage("historyRoot") var path = home.appendingPathComponent("Downloads").path
   @State private var all = [StorageSnapshot]()
   @State private var start: UUID?
   @State private var end: UUID?
-  @State private var tracked = History.tracked
+  @State private var tracked: String?
+  @State private var daily = ""
   @State private var busy = false
   @State private var clear = false
   @State private var error = ""
@@ -16,17 +21,58 @@ struct HistoryView: View {
     start = snapshots.dropLast().last?.id
     end = snapshots.last?.id
   }
-  func refresh(capture: Bool = false, erase: Bool = false) {
+  func updateTracking() {
+    tracked = History.tracked
+    daily = tracked.map(History.dailyStatus) ?? ""
+  }
+  func schedule(_ on: Bool) {
     busy = true
     error = ""
-    let root = path
+    let target = on ? path : nil
+    MenuSession.shared.operations += 1
     Task {
+      defer { MenuSession.shared.operations -= 1 }
       do {
-        all = try await Task.detached(priority: .utility) {
-          if erase { return try History.save(nil) }
-          if capture { return try History.save(History.capture(root)) }
-          return try History.load()
+        try await Task.detached(priority: .utility) { try History.track(target) }.value
+      } catch { self.error = error.localizedDescription }
+      updateTracking()
+      busy = false
+    }
+  }
+  func apply(_ change: GrowthRules.Change) { refresh(change: change) }
+
+  func refresh(capture: Bool = false, erase: Bool = false, change: GrowthRules.Change? = nil) {
+    guard !busy else { return }
+    busy = true
+    error = ""
+    updateTracking()
+    let root = path
+    MenuSession.shared.operations += 1
+    Task {
+      defer { MenuSession.shared.operations -= 1 }
+      do {
+        let result = try await Task.detached(priority: .utility) {
+          if let change { try GrowthRules().apply(change) }
+          let records: [StorageSnapshot]
+          if erase {
+            records = try History.save(nil)
+          } else if capture {
+            records = try History.save(History.capture(root))
+          } else {
+            records = try History.load()
+          }
+          do { return (records, try GrowthRules().load(), "") } catch {
+            return (records, [], error.localizedDescription)
+          }
         }.value
+        all = result.0
+        rules = result.1
+        error = result.2
+        if change == nil || before == nil || after == nil { reset() }
+      } catch let failure as History.AlertSaveFailure {
+        all = failure.snapshots
+        rules = []
+        error = failure.localizedDescription
         reset()
       } catch { self.error = error.localizedDescription }
       busy = false
@@ -38,9 +84,21 @@ struct HistoryView: View {
     panel.canChooseDirectories = true
     panel.directoryURL = URL(fileURLWithPath: path)
     if panel.runModal() == .OK, let url = panel.url {
-      path = url.resolvingSymlinksInPath().path
+      guard let physical = Background.physicalPath(url) else {
+        error = "Choose an accessible folder."
+        return
+      }
+      path = physical
       reset()
     }
+  }
+  func folderName(_ root: String) -> String {
+    if let rule = rules.first(where: { $0.root == root }) {
+      return shortPath(root)
+        + (rule.event?.dismissed == false
+          ? " · Growth alert" : rule.enabled ? " · Rule on" : " · Rule paused")
+    }
+    return shortPath(root)
   }
   func signed(_ n: Int64) -> String { (n > 0 ? "+" : "") + size(n) }
   func dates(_ title: String, _ selection: Binding<UUID?>, _ choices: [StorageSnapshot])
@@ -58,6 +116,12 @@ struct HistoryView: View {
         Text("Storage Time Machine").heading()
         Spacer()
         if busy { ProgressView().controlSize(.small) }
+        Button {
+          editRule = true
+        } label: {
+          Label("Growth Rules", systemImage: "chart.line.uptrend.xyaxis")
+        }
+        .buttonStyle(.bordered)
         Button("Take Snapshot") { refresh(capture: true) }.buttonStyle(ActionStyle())
       }
       Text(
@@ -68,11 +132,14 @@ struct HistoryView: View {
           Image(systemName: "folder.fill").foregroundStyle(Color.sea)
           Text(shortPath(path)).lineLimit(1).truncationMode(.middle)
           Spacer()
+          Button("Choose Folder…") { choose() }.buttonStyle(.bordered)
           Menu("Folders") {
-            Button("Choose Folder…") { choose() }
-            ForEach(Set(all.map(\.root) + [tracked].compactMap { $0 }).sorted(), id: \.self) {
+            ForEach(
+              Set(all.map(\.root) + rules.map(\.root) + [tracked].compactMap { $0 }).sorted(),
+              id: \.self
+            ) {
               root in
-              Button(shortPath(root)) {
+              Button(folderName(root)) {
                 path = root
                 reset()
               }
@@ -81,20 +148,23 @@ struct HistoryView: View {
             Button("Clear All History…") { clear = true }
           }.frame(width: 108)
         }
-        Toggle(
-          "Daily snapshot when idle on AC power",
-          isOn: Binding(
-            get: { tracked == path },
-            set: { on in
-              do {
-                try History.track(on ? path : nil)
-                self.error = ""
-              } catch { self.error = error.localizedDescription }
-              tracked = History.tracked
-            })
-        ).toggleStyle(.switch).disabled(tracked != nil && tracked != path)
+        HStack {
+          Toggle(
+            "Daily snapshot when idle on AC power",
+            isOn: Binding(
+              get: { tracked == path },
+              set: schedule)
+          ).toggleStyle(.switch).disabled(tracked != nil && tracked != path)
+          Spacer()
+          Button {
+            refresh()
+          } label: {
+            Image(systemName: "arrow.clockwise").frame(width: 26, height: 26)
+          }.buttonStyle(TileStyle()).help("Refresh saved snapshots (⌘R)")
+            .accessibilityLabel("Refresh saved snapshots").keyboardShortcut("r")
+        }
         if tracked == path {
-          Text(History.dailyStatus(path)).font(.caption).foregroundStyle(Color.muted)
+          Text(daily).font(.caption).foregroundStyle(Color.muted)
         }
         if let tracked, tracked != path {
           Button("Tracking \(shortPath(tracked)) · Open to disable") {
@@ -102,8 +172,9 @@ struct HistoryView: View {
             reset()
           }.foregroundStyle(Color.sea)
         }
-      }.padding(14).background(Color(0xf3f7f9), in: RoundedRectangle(cornerRadius: 12))
-      if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+      }.padding(14).background(Color.wash, in: RoundedRectangle(cornerRadius: 12))
+      if let rule { GrowthStatus(rule: rule, snapshots: snapshots, apply: apply) }
+      if !error.isEmpty { Text(error).foregroundStyle(Color.caution) }
       if let before, let after {
         HStack {
           dates("From", $start, snapshots.filter { $0.date <= after.date && $0.id != after.id })
@@ -119,7 +190,7 @@ struct HistoryView: View {
         }
         if before.summary.skipped + after.summary.skipped > 0 {
           Text("Partial comparison · unavailable paths may look like changes.").foregroundStyle(
-            .orange)
+            Color.caution)
         }
         ScrollView {
           LazyVStack(spacing: 0) {
@@ -132,7 +203,7 @@ struct HistoryView: View {
                     .foregroundStyle(Color.muted).font(.caption)
                 }
                 Spacer()
-                let color = row.change > 0 ? Color(0xb35018) : Color.sea
+                let color = row.change > 0 ? Color.caution : Color.sea
                 Capsule().fill(color.opacity(0.65)).frame(
                   width: max(
                     2,
@@ -140,46 +211,48 @@ struct HistoryView: View {
                   height: 6)
                 Text(signed(row.change)).monospacedDigit().foregroundStyle(color).frame(
                   width: 100, alignment: .trailing)
-                Button {
-                  NSWorkspace.shared.activateFileViewerSelecting([
-                    URL(fileURLWithPath: path).appendingPathComponent(row.name)
-                  ])
-                } label: {
-                  Image(systemName: "magnifyingglass")
-                }.help("Reveal in Finder").disabled(row.aggregate || row.after == nil)
+                RevealButton(url: URL(fileURLWithPath: path).appendingPathComponent(row.name))
+                  .disabled(row.aggregate || row.after == nil)
               }.padding(14)
               Divider()
             }
           }
-        }.panel()
+        }.listSurface()
         Text(
           "Logical sizes · up to 512 entries per snapshot · \(after.summary.visited.formatted()) checked · \(after.summary.skipped) skipped"
         ).foregroundStyle(Color.muted).font(.caption)
       } else {
-        VStack(spacing: 12) {
-          Image(systemName: "clock.arrow.circlepath").font(.system(size: 42)).foregroundStyle(
-            Color.sea)
-          Text(
-            after.map { "Baseline saved · " + size($0.summary.total) }
-              ?? "Capture your first baseline"
-          ).sectionTitle()
-          Text(
-            after == nil
-              ? "Choose a folder and take a snapshot to begin."
-              : "Take another snapshot later to see what changed."
-          ).foregroundStyle(Color.muted)
-          if let after {
-            Text(after.date.formatted() + " · \(after.summary.skipped) skipped").foregroundStyle(
-              Color.muted)
-          }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        WorkflowState(
+          symbol: "clock.arrow.circlepath",
+          title: busy
+            ? "Reading folder sizes…"
+            : after.map { "Baseline saved · " + size($0.summary.total) }
+              ?? "Capture your first baseline",
+          detail: busy
+            ? ""
+            : after.map {
+              $0.date.formatted()
+                + " · \($0.summary.skipped) skipped\nTake another snapshot later to see what changed."
+            }
+              ?? "Choose a folder and take a snapshot to begin.", loading: busy)
       }
     }.disabled(busy).onAppear { refresh() }
+      .onChange(of: phase) {
+        if phase == .active && !editRule && !clear && tracked != nil { refresh() }
+      }
+      .onReceive(DistributedNotificationCenter.default().publisher(for: History.captured)) { _ in
+        if phase == .active && !editRule && !clear && tracked != nil { refresh() }
+      }
+      .sheet(isPresented: $editRule) {
+        GrowthEditor(draft: rule ?? GrowthRule(root: path), existing: rule != nil, apply: apply)
+      }
       .alert("Clear history for every folder?", isPresented: $clear) {
         Button("Cancel", role: .cancel) {}
         Button("Clear History", role: .destructive) { refresh(erase: true) }
       } message: {
-        Text("This removes local size records. Scheduled snapshots will continue.")
+        Text(
+          "This removes size records and growth plans. Rules and scheduled snapshots will continue."
+        )
       }
   }
 }

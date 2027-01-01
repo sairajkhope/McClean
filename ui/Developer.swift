@@ -46,13 +46,17 @@ enum DockerImages {
 }
 
 struct DockerView: View {
+  @State private var checked = false
   @State private var images = [DockerImages.ImageInfo]()
   @State private var pending: DockerImages.ImageInfo?
   @State private var busy = false
   @State private var status = "Check the local Docker engine for dangling images."
   func refresh(_ remove: String? = nil) {
+    checked = false
     busy = true
+    MenuSession.shared.operations += 1
     Task {
+      defer { MenuSession.shared.operations -= 1 }
       do {
         if let remove {
           try await Task.detached(priority: .utility) { try DockerImages.remove(remove) }.value
@@ -60,6 +64,7 @@ struct DockerView: View {
         } else {
           images = try await Task.detached(priority: .utility) { try DockerImages.list() }.value
         }
+        checked = true
         status = "\(images.count) dangling images · layers may be shared"
       } catch {
         status = error.localizedDescription
@@ -72,29 +77,39 @@ struct DockerView: View {
       Text(status).foregroundStyle(Color.muted)
       Spacer()
       if busy { ProgressView().controlSize(.small) }
-      Button("Check Docker") { refresh() }.buttonStyle(.bordered).disabled(busy)
+      Button("Check Docker") { refresh() }.buttonStyle(ActionStyle()).disabled(busy)
     }
-    ScrollView {
-      LazyVStack {
-        ForEach(images) { image in
-          HStack {
-            Text(image.id.prefix(19)).monospaced().help(image.id)
-            Spacer()
-            Text(image.age).foregroundStyle(Color.muted)
-            Text(image.size).frame(width: 90)
-            Button("Remove…") { pending = image }.buttonStyle(.bordered).disabled(busy)
-          }.padding()
-          Divider()
+    if images.isEmpty {
+      WorkflowState(
+        symbol: "shippingbox",
+        title: busy ? "Checking Docker…" : checked ? "No dangling images" : "Docker images",
+        detail: checked
+          ? "" : "Check the local engine for untagged images. Removing an image bypasses Trash.",
+        loading: busy
+      ).panel()
+    } else {
+      ScrollView {
+        LazyVStack {
+          ForEach(images) { image in
+            HStack {
+              Text(image.id.prefix(19)).monospaced().help(image.id)
+              Spacer()
+              Text(image.age).foregroundStyle(Color.muted)
+              Text(image.size).frame(width: 90)
+              Button("Remove…") { pending = image }.buttonStyle(.bordered).disabled(busy)
+            }.padding()
+            Divider()
+          }
         }
-      }
-    }.panel()
-      .alert(item: $pending) { image in
-        Alert(
-          title: Text("Permanently remove this Docker image?"),
-          message: Text("\(image.id)\nThis bypasses Trash. You may need to rebuild the image."),
-          primaryButton: .destructive(Text("Remove")) { refresh(image.id) },
-          secondaryButton: .cancel())
-      }
+      }.listSurface()
+        .alert(item: $pending) { image in
+          Alert(
+            title: Text("Permanently remove this Docker image?"),
+            message: Text("\(image.id)\nThis bypasses Trash. You may need to rebuild the image."),
+            primaryButton: .destructive(Text("Remove")) { refresh(image.id) },
+            secondaryButton: .cancel())
+        }
+    }
   }
 }
 
@@ -103,7 +118,7 @@ struct ProjectGuide: View {
     HStack(spacing: 13) {
       Image(systemName: icon).font(.system(size: 17, weight: .medium))
         .frame(width: 34, height: 34).foregroundStyle(Color.sea)
-        .background(Color(0xe9f5f3), in: RoundedRectangle(cornerRadius: 9))
+        .background(Color.wash, in: RoundedRectangle(cornerRadius: 9))
       VStack(alignment: .leading, spacing: 3) {
         Text(title).font(.system(size: 14, weight: .semibold))
         Text(detail).font(.system(size: 13)).foregroundStyle(Color.muted)
@@ -116,34 +131,24 @@ struct ProjectGuide: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         VStack(alignment: .leading, spacing: 8) {
-          Text("Find old build files").font(.system(size: 24, weight: .bold, design: .rounded))
+          Text("Find old build files").font(.system(size: 25, weight: .semibold)).tracking(-0.8)
           Text(
             "Scan your projects, then choose what to move to Trash. Nothing is selected automatically."
           )
-          .font(.system(size: 14)).lineSpacing(3).foregroundStyle(Color(0x355c60))
+          .font(.system(size: 14)).lineSpacing(3).foregroundStyle(Color.sea)
           .frame(maxWidth: 375, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
         Spacer()
-        ZStack {
-          Circle().fill(.white.opacity(0.42)).frame(width: 132)
-          Image(systemName: "folder.fill").font(.system(size: 86))
-            .foregroundStyle(
-              LinearGradient(
-                colors: [Color(0x31b8aa), Color(0x006a69)], startPoint: .top, endPoint: .bottom)
-            )
-            .shadow(color: Color.sea.opacity(0.16), radius: 5, y: 5)
-          Image(systemName: "chevron.left.forwardslash.chevron.right").font(
-            .system(size: 29, weight: .bold)
-          )
-          .foregroundStyle(.white).offset(y: 7)
-          Image(systemName: "sparkle").font(.system(size: 22)).foregroundStyle(Color.sea).offset(
-            x: 49, y: -42)
-        }.rotationEffect(.degrees(-7)).accessibilityHidden(true)
-      }.padding(.horizontal, 26).frame(height: 142)
-        .background(
-          LinearGradient(
-            colors: [Color(0xeaf7f5), Color(0xd5f2e9)], startPoint: .leading, endPoint: .trailing),
-          in: RoundedRectangle(cornerRadius: 16))
+        ZStack(alignment: .bottomTrailing) {
+          RoundedRectangle(cornerRadius: 18).fill(Color.ink).frame(width: 100, height: 86)
+            .overlay {
+              Image(systemName: "terminal").font(.system(size: 40, weight: .ultraLight))
+                .foregroundStyle(Color.citron)
+            }
+          Mark(side: 34).offset(x: 10, y: 10)
+        }.padding(.trailing, 12).accessibilityHidden(true)
+      }.padding(.horizontal, 26).frame(height: 150)
+        .background(Color.selected, in: RoundedRectangle(cornerRadius: 18))
       Text("What the scan looks for").sectionTitle().padding(.top, 22).padding(.bottom, 7)
       example(
         "shippingbox", "Rust and Swift builds",

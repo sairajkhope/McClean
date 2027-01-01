@@ -61,13 +61,13 @@ enum Page: String, CaseIterable, Identifiable {
       "Review generated folders by project. Stop active builds and check for custom files first."
     case .cloud:
       "Review synced files and local duplicates. Online-only sizes count toward cloud storage."
-    case .malware: "Check files up to 256 MiB with local XProtect rules. Archives are not unpacked."
+    case .malware: "Check files up to 256 MiB and supported archives with local XProtect rules."
     case .cleanup:
       "Review user caches, logs, Xcode builds and device symbols. Quit affected apps first."
     case .large: "Find files over a size limit. Older files were last modified over 180 days ago."
     case .duplicates: "Find identical files by content. One copy per group is always kept."
     case .apps: "Select an app to review matching Library files. Quit the app before removal."
-    case .space: "Explore storage by folder. Open a row to see what’s inside."
+    case .space: "Open a folder in List or select a tile in Map to inspect it."
     case .startup: "Third-party launch agents and daemons. A listed job may be inactive."
     default: "Review generated files, installers and large downloads before cleaning."
     }
@@ -90,9 +90,11 @@ struct Item: Identifiable, Codable, Sendable {
   var id: String { path }
   var url: URL { URL(fileURLWithPath: path) }
   var name: String { url.lastPathComponent }
-  var appID: String? {
+  var appID: String?
+  var reusable: Bool? = nil
+  func readAppID() -> String? {
     guard kind == "Applications",
-      let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+      let data = try? Rollback.metadata(url),
       let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
         as? [String: Any]
     else { return nil }
@@ -117,6 +119,7 @@ struct Report: Codable, Sendable {
   var items: [Item]
   let skipped, visited, millis: Int
   let signatures: Int?
+  var reused: Int? = nil
 }
 
 struct ScanError: LocalizedError {
@@ -143,7 +146,7 @@ final class Worker: @unchecked Sendable {
     throws -> Report
   {
     guard let exe = Bundle.main.url(forAuxiliaryExecutable: "scanner") else {
-      throw ScanError("Missing scanner. Rebuild McClean.")
+      throw ScanError("Missing scanner. Rebuild Lightning McClean.")
     }
     let out = Pipe()
     let err = Pipe()
@@ -184,7 +187,14 @@ final class Worker: @unchecked Sendable {
       throw ScanError(
         "Scan interrupted or location unavailable. Check folder permissions and try again.")
     }
-    return try JSONDecoder().decode(Report.self, from: data)
+    var result = try JSONDecoder().decode(Report.self, from: data)
+    if args.first == "apps" {
+      for index in result.items.indices {
+        if lock.withLock({ cancelled }) { throw CancellationError() }
+        result.items[index].appID = result.items[index].readAppID()
+      }
+    }
+    return result
   }
 }
 
@@ -214,8 +224,17 @@ struct ReviewIndex {
 }
 
 @MainActor final class Model: ObservableObject {
+  private let spaceIndex = SpaceIndex()
+  @Published var smart = SmartPlan()
+  @Published var includeUpdateCheck = false
+  var smartTask: Task<Void, Never>?
+  weak var updateService: UpdateModel?
+  var reviewPage: Page { page == .smart ? smart.detail ?? .smart : page }
   @Published var page = Page.home { didSet { reviewCache = nil } }
   @Published var folder = home.appendingPathComponent("Downloads")
+  @Published var drives = [URL]()
+  @Published var loadingDrives = false
+  var driveUnavailable: Bool { page == .cloud && (loadingDrives || drives.isEmpty) }
   @Published var cloudMode = 1 { didSet { reviewCache = nil } }
   @Published var localOnly = true
   var evicting: Bool { page == .cloud && localOnly }
@@ -225,8 +244,43 @@ struct ReviewIndex {
         Cloud.inside($0.path, Cloud.iCloud) || Cloud.inside($0.path, Cloud.providers)
       }
   }
+  let exclusionDefaults: UserDefaults
+  @Published var showExclusions = false
+  @Published private(set) var exclusions: CleanupExclusions
+
+  init(exclusionDefaults: UserDefaults = .standard) {
+    self.exclusionDefaults = exclusionDefaults
+    exclusions = CleanupExclusions(
+      exclusionDefaults.stringArray(
+        forKey: CleanupExclusions.preference) ?? [])
+  }
+
+  func exclude(_ paths: [String]) { updateExclusions(exclusions.paths + paths) }
+
+  func removeExclusion(_ path: String) {
+    updateExclusions(exclusions.paths.filter { $0 != path })
+  }
+
+  private func updateExclusions(_ paths: [String]) {
+    guard !working, !confirm, !scanning else { return }
+    let next = CleanupExclusions(paths)
+    guard next.paths != exclusions.paths else { return }
+    exclusionDefaults.set(next.paths, forKey: CleanupExclusions.preference)
+    exclusions = next
+    reviewCache = nil
+    if let app = relatedApp, next.blocks(app.path) {
+      resetSelection()
+    } else if !selected.isEmpty {
+      selected = selected.filter { !next.blocks($0) }
+    }
+  }
+
+  private static let held = CleanupExclusions([
+    Background.support.appendingPathComponent("Quarantine").path
+  ])
   func locked(_ item: Item) -> Bool {
     stale.contains(item.id) || item.locked || (evicting && item.kind != "Downloaded")
+      || exclusions.blocks(item.path) || Self.held.blocks(item.path)
   }
   @Published private(set) var devScope = 0
   private struct ScopeSnapshot {
@@ -240,7 +294,7 @@ struct ReviewIndex {
   private var savedScopes: [Int: ScopeSnapshot] = [:]
   func changeScope(_ scope: Int) {
     guard page == .developer, scope != devScope, !working, !confirm else { return }
-    if let report, devScope != 2 {
+    if let report, devScope < 2 {
       savedScopes[devScope] = ScopeSnapshot(
         report: report, query: query, filter: filter,
         age: devAge, stale: stale, receipt: receipt)
@@ -257,23 +311,79 @@ struct ReviewIndex {
     }
   }
   @Published var devAge = 0 { didSet { reviewCache = nil } }
-  @Published var threshold = 50
+  @Published var threshold = 50 { didSet { reviewCache = nil } }
+  private var scannedMinimum: Int?
+  private var pendingMinimum: Int?
+  func setThreshold(_ value: Int) {
+    guard page == .large, !scanning, !working, value != threshold else { return }
+    let prior = threshold
+    threshold = value
+    guard report != nil, let scannedMinimum, value < scannedMinimum else { return }
+    scan()
+    pendingMinimum = prior
+  }
+
+  // Retain only bounded, read-only Space Explorer results. A failed drill-down
+  // leaves the original report and its search intact.
+  private struct Location {
+    let folder: URL
+    let report: Report
+    let query: String
+  }
+  private var trail = [Location]()
+  private var destination: URL?
+  var canGoBack: Bool { !trail.isEmpty }
+  var scanFolder: URL { destination ?? folder }
+  var showingSnapshot = false
+  func explore(_ url: URL) {
+    guard page == .space, !scanning, !working, url.path != folder.path else { return }
+    if url.path == trail.last?.folder.path {
+      back()
+      return
+    }
+    scan(opening: url)
+  }
+  func back() {
+    guard page == .space, !scanning, let previous = trail.popLast() else { return }
+    folder = previous.folder
+    showingSnapshot = true
+    report = previous.report
+    query = previous.query
+  }
+  private func commitLocation() {
+    if let destination {
+      if let report, report.items.count <= 5000 {
+        trail.append(Location(folder: folder, report: report, query: query))
+        if trail.count > 8 { trail.removeFirst() }
+      } else {
+        trail.removeAll()
+      }
+      folder = destination
+      self.destination = nil
+      resetFilters()
+    }
+    showingSnapshot = false
+  }
   @Published var report: Report? {
     didSet {
       reviewCache = nil
+      search = ResultSearch()
       positions = [:]
+      copies = [:]
       categories = []
       if let report {
         positions.reserveCapacity(report.items.count)
         var names = Set<String>()
         for (i, item) in report.items.enumerated() {
           positions[item.id] = i
+          if let group = item.group { copies[group, default: []].append(item.id) }
           names.insert(item.kind)
         }
         categories = names.sorted()
       }
     }
   }
+  private var copies = [String: [String]]()
   private var positions = [String: Int]()
   private(set) var categories = [String]()
   private var reviewCache: ReviewIndex?
@@ -282,7 +392,7 @@ struct ReviewIndex {
   var review: ReviewIndex {
     if let reviewCache { return reviewCache }
     let rows = filtered
-    let bulk = page == .developer || ([.smart, .cleanup].contains(page) && filter != "All")
+    let bulk = page == .developer || ([.smart, .cleanup].contains(reviewPage) && filter != "All")
     let ids = bulk ? Set(rows.lazy.filter { !self.locked($0) }.map(\.id)) : []
     let result = ReviewIndex(rows, narrowed: rows.count != items.count, selectable: ids)
     reviewCache = result
@@ -291,28 +401,42 @@ struct ReviewIndex {
   @Published var scanning = false
   @Published var working = false
   @Published var visited = 0
-  @Published var query = "" { didSet { reviewCache = nil } }
+  private var search = ResultSearch()
+  @Published var query = "" {
+    didSet {
+      reviewCache = nil
+      if query.isEmpty { search = ResultSearch() }
+    }
+  }
   @Published var filter = "All" { didSet { reviewCache = nil } }
   @Published var selected = Set<String>()
   @Published var notice: Notice?
   @Published var confirm = false
   @Published var showAbout = false
+  @Published var showTools = false
   @Published var relatedApp: Item?
   @Published var related: [Item] = []
   @Published var loadingRelated = false
+  @Published var relatedError = ""
   @Published var lastScan = UserDefaults.standard.object(forKey: "lastScan") as? Date
-  private var worker: Worker?
+  var worker: Worker?
   private var relatedWorker: Worker?
   var items: [Item] { report?.items ?? [] }
   var filtered: [Item] {
     let age = page == .developer ? devAge : 0
-    if filter == "All" && query.isEmpty && age == 0 { return items }
+    let minimum = page == .large && threshold != scannedMinimum ? Int64(threshold) * 1_000_000 : 0
+    if filter == "All" && query.isEmpty && age == 0 && minimum == 0 { return items }
     let cutoff = Int64(Date().timeIntervalSince1970) - Int64(age) * 86400
-    let matches = items.filter {
-      (age == 0 || $0.modified < cutoff) && (filter == "All" || $0.kind == filter)
-        && (query.isEmpty || $0.path.localizedCaseInsensitiveContains(query))
+    let rows = items
+    func eligible(_ row: Item) -> Bool {
+      row.bytes >= minimum && (age == 0 || row.modified < cutoff)
+        && (filter == "All" || row.kind == filter)
     }
-    if page == .duplicates || (page == .cloud && cloudMode == 2) {
+    let matches =
+      query.isEmpty
+      ? rows.filter(eligible)
+      : search.matching(rows, query).compactMap { eligible(rows[$0]) ? rows[$0] : nil }
+    if reviewPage == .duplicates || (page == .cloud && cloudMode == 2) {
       let groups = Set(matches.compactMap(\.group))
       return items.filter { groups.contains($0.group ?? "") }
     }
@@ -334,9 +458,10 @@ struct ReviewIndex {
     query = ""
     filter = "All"
     devAge = 0
+    if page == .large, let scannedMinimum { threshold = scannedMinimum }
   }
   func selectVisible() {
-    guard [.developer, .cleanup, .smart].contains(page), !working, !scanning else { return }
+    guard [.developer, .cleanup, .smart].contains(reviewPage), !working, !scanning else { return }
     let eligible = review.selectable
     if eligible.isSubset(of: selected) {
       selected.subtract(eligible)
@@ -355,21 +480,40 @@ struct ReviewIndex {
       folder = FileManager.default.fileExists(atPath: projects.path) ? projects : home
     }
     if next == .cloud {
+      drives = []
       folder = Cloud.iCloud
       localOnly = true
       cloudMode = 1
     }
     if [.apps, .startup, .cleanup, .smart].contains(next) { scan() }
   }
+  private func cancelNavigation() {
+    destination = nil
+    if let pendingMinimum { threshold = pendingMinimum }
+    pendingMinimum = nil
+  }
   func cancelScan() {
+    if smartTask != nil {
+      if smart.active == .updates { updateService?.cancelCheck() }
+      smartTask?.cancel()
+      smartTask = nil
+      smart.cancel()
+    }
+    if worker != nil && page == .space { spaceIndex.reset() }
+    cancelNavigation()
     worker?.cancel()
     worker = nil
     scanning = false
     visited = 0
   }
   func clear() {
+    spaceIndex.reset()
+    trail.removeAll()
+    showingSnapshot = false
+    scannedMinimum = nil
     savedScopes.removeAll()
     resetReport()
+    smart = SmartPlan()
   }
   private func resetReport() {
     cancelScan()
@@ -385,6 +529,7 @@ struct ReviewIndex {
     relatedWorker = nil
     relatedApp = nil
     related = []
+    relatedError = ""
     loadingRelated = false
   }
   func chooseFolder() {
@@ -394,10 +539,14 @@ struct ReviewIndex {
     panel.directoryURL = folder
     panel.prompt = "Choose Folder"
     if panel.runModal() == .OK, let url = panel.url {
-      let path = url.resolvingSymlinksInPath()
+      guard let physical = Background.physicalPath(url) else {
+        notice = Notice(title: "Folder unavailable", body: "Choose an accessible folder.")
+        return
+      }
+      let path = URL(fileURLWithPath: physical, isDirectory: true)
       guard path.path != folder.path else { return }
       if page == .cloud {
-        guard Cloud.roots.contains(where: { Cloud.inside(path.path, $0) }) else {
+        guard drives.contains(where: { Cloud.inside(path.path, $0) }) else {
           notice = Notice(
             title: "Choose a synced folder",
             body: "Select a folder inside iCloud Drive or a drive under ~/Library/CloudStorage.")
@@ -409,14 +558,20 @@ struct ReviewIndex {
       folder = path
     }
   }
-  func scan(refresh: Bool = true) {
-    guard !working else { return }
-    if refresh { cancelScan() } else { clear() }
+  func scan(opening: URL? = nil, full: Bool = false) {
+    guard !working, !confirm else { return }
+    cancelScan()
+    if page == .smart {
+      stale.removeAll()
+      startSmart()
+      return
+    }
+    destination = opening
     let task = Worker()
     worker = task
     scanning = true
     var args = [page.command]
-    if page.folder { args.append(folder.path) }
+    if page.folder { args.append(scanFolder.path) }
     if page == .developer && devScope == 1 { args = ["models"] }
     if page == .large { args.append(String(threshold * 1_000_000)) }
     if page == .cloud {
@@ -424,25 +579,37 @@ struct ReviewIndex {
       if cloudMode == 1 { args.append("50000000") }
     }
     let command = args
-    Task {
+    let location = scanFolder
+    Task { [self] in
       do {
-        let result = try await Task.detached(priority: .utility) {
-          try task.run(command) { count in
-            Task { @MainActor in if self.worker === task { self.visited = count } }
-          }
-        }.value
+        guard worker === task else { return }
+        let progress: @Sendable (Int) -> Void = { [weak self] count in
+          Task { @MainActor in if self?.worker === task { self?.visited = count } }
+        }
+        let result: Report
+        if page == .space {
+          result = try await spaceIndex.scan(
+            folder: location, worker: task, force: full, progress: progress
+          ).report
+        } else {
+          result = try await Task.detached(priority: .utility) {
+            try task.run(command, progress: progress)
+          }.value
+        }
         guard worker === task else { return }
         resetSelection()
         receipt = nil
         stale.removeAll()
+        if page == .space { commitLocation() }
+        if page == .large {
+          scannedMinimum = threshold
+          pendingMinimum = nil
+        }
         report = result
         if !categories.contains(filter) { filter = "All" }
-        if page == .smart {
-          lastScan = Date()
-          UserDefaults.standard.set(lastScan, forKey: "lastScan")
-        }
       } catch {
         guard worker === task else { return }
+        cancelNavigation()
         notice = Notice(title: "Couldn’t complete scan", body: error.localizedDescription)
       }
       worker = nil
@@ -459,7 +626,7 @@ struct ReviewIndex {
     }
     guard !locked(item) else { return }
     if let group = item.group,
-      !items.contains(where: { $0.group == group && $0.id != item.id && !selected.contains($0.id) })
+      copies[group]?.contains(where: { $0 != item.id && !selected.contains($0) }) != true
     {
       notice = Notice(title: "Keep one copy", body: "Uncheck a different copy first.")
       return
@@ -474,23 +641,32 @@ struct ReviewIndex {
         Task {
           let res = try? await Task.detached { try task.run(["related", id]) }.value
           guard relatedWorker === task else { return }
+          if res == nil {
+            relatedError =
+              "Couldn’t check related data. Review the Library folder before uninstalling."
+          }
           related = res?.items ?? []
           loadingRelated = false
         }
+      } else {
+        relatedError = "App identifier unavailable. Related files could not be checked."
       }
     }
     selected.insert(item.id)
   }
   func selectCopies() {
-    var kept = Set<String>()
+    // Respect a manually chosen keeper, even when it is not the first row.
     var next = selected
+    var keepers = [String: String]()
     for item in review.rows {
-      guard let group = item.group else { continue }
-      if kept.insert(group).inserted {
-        next.remove(item.id)
-      } else if !locked(item) {
-        next.insert(item.id)
-      }
+      guard let group = item.group, !selected.contains(item.id) else { continue }
+      if keepers[group] == nil || locked(item) { keepers[group] = item.id }
+    }
+    for item in review.rows {
+      guard let group = item.group, let keeper = keepers[group],
+        keeper != item.id, !locked(item)
+      else { continue }
+      next.insert(item.id)
     }
     selected = next
   }
@@ -509,8 +685,11 @@ struct ReviewIndex {
       targets.allSatisfy({ !locked($0) }),
       Set(retained.compactMap(\.group)) == groups
     else { return }
-    if let id = relatedApp?.appID,
-      !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+    if let app = relatedApp,
+      NSWorkspace.shared.runningApplications.contains(where: { running in
+        running.bundleURL?.path == app.path
+          || (app.appID != nil && running.bundleIdentifier == app.appID)
+      })
     {
       notice = Notice(
         title: "App is running", body: "Quit it before moving it or its files to Trash.")
@@ -565,6 +744,7 @@ struct ReviewIndex {
         return false
       }
       report = next
+      if page == .smart { smart.remove(removed) }
       if filter != "All" && !categories.contains(filter) { filter = "All" }
       if let app = relatedApp, removed.contains(app.id) { resetSelection() }
       selected = failed.filter { path in

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
-SCANNER = BASE / "build/McClean.app/Contents/MacOS/scanner"
+SCANNER = BASE / "build/Lightning McClean.app/Contents/MacOS/scanner"
 PROJECTS = 16
 PER_GROUP = 1024
 BLOCK = 4096

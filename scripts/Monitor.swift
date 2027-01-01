@@ -7,14 +7,20 @@ private let fileTypes: Set<String> = [
   "command", "sh", "bash", "zsh", "scpt", "js", "jse", "mjs", "py", "pl", "rb", "jar", "pkg",
   "mpkg", "dmg", "dylib", "so", "bundle", "mobileconfig", "xpi", "crx", "workflow", "app",
   "applescript", "xip", "zip", "docm", "xlsm", "pdf", "rtf", "pptm", "html", "wasm",
+  "tar", "gz", "tgz", "svgz", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "war",
+  "apk", "ipa", "7z", "rar", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "xar",
 ]
 private final class Monitor {
-  var waiting = Set<String>()
+  // Coalesce by path. Focused files take priority both on admission and dispatch.
+  private var focused = [String: Int64]()
+  private var other = [String: Int64]()
+  private var pending: Int { focused.count + other.count }
+  private static let batchBytes: Int64 = 256 * 1024 * 1024
   var busy = false
   var scheduled = false
   let worker = BatchWorker()
   func schedule() {
-    guard !busy, !scheduled, !waiting.isEmpty else { return }
+    guard !busy, !scheduled, pending > 0 else { return }
     scheduled = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
       self.scheduled = false
@@ -25,11 +31,14 @@ private final class Monitor {
   let test: Bool
   let scanner: URL
   let output: URL
-  init(test: Bool, output: URL) {
+  let outputPrefix: String
+  init(test: Bool, expanded: Bool, output: URL) {
     self.test = test
     self.output = output
+    outputPrefix = output.path + "/"
     scanner = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
       .appendingPathComponent("scanner")
+    state.expanded = expanded
   }
   func receive(_ path: String, flags: UInt32) {
     if flags & 7 != 0 { state.dropped += 1 }
@@ -38,9 +47,8 @@ private final class Monitor {
         & UInt32(
           kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemModified
             | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemInodeMetaMod) != 0,
-      !path.hasPrefix(output.path + "/"), !path.hasPrefix("/dev/")
+      !path.hasPrefix(outputPrefix), !path.hasPrefix("/dev/")
     else { return }
-    guard !waiting.contains(path) else { return }
     var s = stat()
     guard lstat(path, &s) == 0 else {
       if errno == EACCES || errno == EPERM { state.skipped += 1 }
@@ -48,17 +56,51 @@ private final class Monitor {
     }
     guard (s.st_mode & S_IFMT) == S_IFREG, s.st_size > 0 else { return }
     let ext = (path as NSString).pathExtension.lowercased()
-    if (s.st_mode & 0o111) != 0 || fileTypes.contains(ext) || path.contains("/Contents/MacOS/")
+    let priority =
+      (s.st_mode & 0o111) != 0 || fileTypes.contains(ext) || path.contains("/Contents/MacOS/")
       || path.contains("/LaunchAgents/") || path.contains("/LaunchDaemons/")
       || path.contains("/Downloads/")
-    {
-      guard waiting.count < 2048 else {
-        state.dropped += 1
-        return
-      }
-      waiting.insert(path)
-      schedule()
+    guard priority || state.expanded == true else { return }
+    guard s.st_size <= Self.batchBytes else {
+      state.skipped += 1
+      return
     }
+    if focused[path] != nil {
+      focused[path] = s.st_size
+      return
+    }
+    if other[path] != nil {
+      if priority {
+        other.removeValue(forKey: path)
+        focused[path] = s.st_size
+      } else {
+        other[path] = s.st_size
+      }
+      return
+    }
+    if pending >= 2048 {
+      state.dropped += 1
+      guard priority, other.popFirst() != nil else { return }
+    }
+    if priority { focused[path] = s.st_size } else { other[path] = s.st_size }
+    schedule()
+  }
+  private func nextBatch() -> [String] {
+    var files = [String]()
+    var remaining = Self.batchBytes
+    // Use the observed size as an estimate. Rust checks size and identity again.
+    func append(_ pending: inout [String: Int64]) {
+      let start = files.count
+      for (path, size) in pending {
+        if files.count == 512 || (!files.isEmpty && size > remaining) { break }
+        files.append(path)
+        remaining -= size
+      }
+      for path in files.dropFirst(start) { pending.removeValue(forKey: path) }
+    }
+    append(&focused)
+    if focused.isEmpty && remaining > 0 { append(&other) }
+    return files
   }
   func save() {
     state.last = Date()
@@ -76,12 +118,11 @@ private final class Monitor {
     let items: [Finding]
   }
   func tick() {
-    guard !busy, !waiting.isEmpty else {
+    guard !busy, pending > 0 else {
       if Date().timeIntervalSince(state.last) > 60 { save() }
       return
     }
-    let files = Array(waiting.prefix(512))
-    waiting.subtract(files)
+    let files = nextBatch()
     busy = true
     let executable = scanner
     worker.run(executable, files) { result in
@@ -194,11 +235,15 @@ private final class BatchWorker {
 @main struct MonitorMain {
   static func main() {
     signal(SIGPIPE, SIG_IGN)
-    let test = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--fixture"
-    let root = test ? CommandLine.arguments[2] : "/"
+    var arguments = Array(CommandLine.arguments.dropFirst())
+    let expanded = arguments.last == "--all-files"
+    if expanded { arguments.removeLast() }
+    let test = arguments.count == 2 && arguments[0] == "--fixture" && arguments[1].hasPrefix("/")
+    guard arguments.isEmpty || test else { exit(2) }
+    let root = test ? arguments[1] : "/"
     guard test || Background.enabled(Background.guardLabel) else { return }
     let watch = Monitor(
-      test: test,
+      test: test, expanded: expanded,
       output: test ? URL(fileURLWithPath: root).appendingPathComponent("out") : Background.support)
     var context = FSEventStreamContext(
       version: 0, info: Unmanaged.passUnretained(watch).toOpaque(), retain: nil, release: nil,
@@ -208,7 +253,11 @@ private final class BatchWorker {
       let watcher = Unmanaged<Monitor>.fromOpaque(info).takeUnretainedValue()
       let paths = raw.assumingMemoryBound(to: UnsafePointer<CChar>.self)
       for i in 0..<n {
-        if let path = String(validatingCString: paths[i]) { watcher.receive(path, flags: flags[i]) }
+        if let path = String(validatingCString: paths[i]) {
+          watcher.receive(path, flags: flags[i])
+        } else {
+          watcher.state.dropped += 1
+        }
       }
     }
     let options = UInt32(

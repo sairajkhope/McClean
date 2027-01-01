@@ -1,0 +1,355 @@
+{
+  "version": "mcclean 0.7.0",
+  "binary_bytes": 1477840,
+  "machine": "arm64",
+  "macos": "27.2.1",
+  "workflows": {
+    "smart_all": {
+      "signatures": 522,
+      "visited": 512,
+      "skipped": 0,
+      "median_wall_ms": 316.47,
+      "median_peak_rss_bytes": 30801920,
+      "runs": [
+        {
+          "ms": 313.06,
+          "max_rss": 30801920,
+          "cpu": 0.28
+        },
+        {
+          "ms": 314.72,
+          "max_rss": 30769152,
+          "cpu": 0.28
+        },
+        {
+          "ms": 318.33,
+          "max_rss": 30900224,
+          "cpu": 0.3
+        },
+        {
+          "ms": 313.84,
+          "max_rss": 30785536,
+          "cpu": 0.28
+        },
+        {
+          "ms": 319.73,
+          "max_rss": 30801920,
+          "cpu": 0.3
+        },
+        {
+          "ms": 318.47,
+          "max_rss": 32882688,
+          "cpu": 0.29
+        },
+        {
+          "ms": 316.47,
+          "max_rss": 30801920,
+          "cpu": 0.29
+        }
+      ]
+    },
+    "doctor": {
+      "median_wall_ms": 9.28,
+      "median_peak_rss_bytes": 2555904,
+      "runs": [
+        {
+          "ms": 9.33,
+          "max_rss": 2555904,
+          "cpu": 0.0
+        },
+        {
+          "ms": 9.33,
+          "max_rss": 2555904,
+          "cpu": 0.0
+        },
+        {
+          "ms": 9.28,
+          "max_rss": 2555904,
+          "cpu": 0.0
+        },
+        {
+          "ms": 8.15,
+          "max_rss": 2555904,
+          "cpu": 0.0
+        },
+        {
+          "ms": 9.62,
+          "max_rss": 2555904,
+          "cpu": 0.0
+        },
+        {
+          "ms": 8.93,
+          "max_rss": 2539520,
+          "cpu": 0.0
+        },
+        {
+          "ms": 8.89,
+          "max_rss": 2555904,
+          "cpu": 0.0
+        }
+      ]
+    },
+    "space": {
+      "median_wall_ms": 70.18,
+      "median_peak_rss_bytes": 3997696,
+      "runs": [
+        {
+          "ms": 66.35,
+          "max_rss": 3932160,
+          "cpu": 0.22
+        },
+        {
+          "ms": 67.57,
+          "max_rss": 3964928,
+          "cpu": 0.23
+        },
+        {
+          "ms": 71.06,
+          "max_rss": 4079616,
+          "cpu": 0.24
+        },
+        {
+          "ms": 70.18,
+          "max_rss": 4014080,
+          "cpu": 0.24
+        },
+        {
+          "ms": 67.1,
+          "max_rss": 3997696,
+          "cpu": 0.23
+        },
+        {
+          "ms": 76.59,
+          "max_rss": 4030464,
+          "cpu": 0.26
+        },
+        {
+          "ms": 70.25,
+          "max_rss": 3964928,
+          "cpu": 0.24
+        }
+      ]
+    },
+    "search": {
+      "median_wall_ms": 193.61,
+      "median_peak_rss_bytes": 2883584,
+      "runs": [
+        {
+          "ms": 191.36,
+          "max_rss": 2867200,
+          "cpu": 0.18
+        },
+        {
+          "ms": 198.01,
+          "max_rss": 2867200,
+          "cpu": 0.18
+        },
+        {
+          "ms": 193.61,
+          "max_rss": 2883584,
+          "cpu": 0.18
+        },
+        {
+          "ms": 192.36,
+          "max_rss": 2883584,
+          "cpu": 0.18
+        },
+        {
+          "ms": 192.82,
+          "max_rss": 2883584,
+          "cpu": 0.18
+        },
+        {
+          "ms": 198.99,
+          "max_rss": 2899968,
+          "cpu": 0.18
+        },
+        {
+          "ms": 201.44,
+          "max_rss": 2899968,
+          "cpu": 0.19
+        }
+      ]
+    },
+    "clean": {
+      "median_wall_ms": 59.86,
+      "median_peak_rss_bytes": 4194304,
+      "runs": [
+        {
+          "ms": 56.08,
+          "max_rss": 4096000,
+          "cpu": 0.12
+        },
+        {
+          "ms": 61.67,
+          "max_rss": 4292608,
+          "cpu": 0.14
+        },
+        {
+          "ms": 60.96,
+          "max_rss": 4194304,
+          "cpu": 0.13
+        },
+        {
+          "ms": 57.07,
+          "max_rss": 4145152,
+          "cpu": 0.13
+        },
+        {
+          "ms": 65.97,
+          "max_rss": 4259840,
+          "cpu": 0.16
+        },
+        {
+          "ms": 59.86,
+          "max_rss": 4194304,
+          "cpu": 0.13
+        },
+        {
+          "ms": 58.68,
+          "max_rss": 4161536,
+          "cpu": 0.13
+        }
+      ]
+    }
+  },
+  "date": "2027-01-01",
+  "hardware": "Apple M3 Max, 64 GiB",
+  "fixture": {
+    "logical_bytes": 268435456,
+    "projects": 16,
+    "entries": 65664
+  },
+  "desktop": {
+    "samples": 21,
+    "interval_seconds": 1,
+    "main_processes_only": true,
+    "mcclean_0.7.0": {
+      "median_rss_KiB": 130048,
+      "median_footprint_KiB": 50913,
+      "cpu_seconds": 0.0
+    },
+    "cleanmymac_5.8.0": {
+      "median_rss_KiB": 375888,
+      "median_footprint_KiB": 260657,
+      "cpu_seconds": 0.33
+    }
+  },
+  "space_index": {
+    "pairs": 9,
+    "full_median_ms": 83.53454171447083,
+    "refresh_median_ms": 29.792499961331487,
+    "full_visited": 65664,
+    "refresh_visited": 16,
+    "reused": 16
+  },
+  "background": {
+    "active_hz": 5,
+    "idle": {
+      "rss": {
+        "missing_samples": 0,
+        "median_KiB": 76368,
+        "peak_KiB": 76624,
+        "at_peak_KiB": {
+          "menu": 69456,
+          "monitor": 7168
+        },
+        "component_peaks_KiB": {
+          "menu": 69456,
+          "monitor": 7168
+        }
+      },
+      "footprint": {
+        "missing_samples": 0,
+        "median_KiB": 15232,
+        "peak_KiB": 15456,
+        "at_peak_KiB": {
+          "menu": 13344,
+          "monitor": 2112
+        },
+        "component_peaks_KiB": {
+          "menu": 13344,
+          "monitor": 2112
+        }
+      }
+    },
+    "active": {
+      "rss": {
+        "missing_samples": 0,
+        "median_KiB": 107288.0,
+        "peak_KiB": 291456,
+        "at_peak_KiB": {
+          "menu": 69152,
+          "monitor": 7776,
+          "monitor/scanner": 30016,
+          "updates/npm outdated": 176128,
+          "updates": 8384
+        },
+        "component_peaks_KiB": {
+          "history": 8560,
+          "history/scanner": 32,
+          "menu": 69200,
+          "monitor": 8496,
+          "monitor/scanner": 30752,
+          "updates": 11248,
+          "updates/(codesign)": 12368,
+          "updates/(standalone)": 0,
+          "updates/codesign": 14112,
+          "updates/npm outdated": 176128,
+          "updates/ruby": 102784,
+          "updates/standalone": 17856
+        }
+      },
+      "footprint": {
+        "missing_samples": 2,
+        "median_KiB": 44800.0,
+        "peak_KiB": 182666,
+        "at_peak_KiB": {
+          "menu": 13024,
+          "monitor": 2592,
+          "monitor/scanner": 28640,
+          "updates/npm outdated": 135658,
+          "updates": 2752
+        },
+        "component_peaks_KiB": {
+          "history": 2592,
+          "history/scanner": 1504,
+          "menu": 13024,
+          "monitor": 3248,
+          "monitor/scanner": 29376,
+          "updates": 4496,
+          "updates/codesign": 12864,
+          "updates/npm outdated": 135658,
+          "updates/ruby": 93728,
+          "updates/standalone": 5696
+        }
+      }
+    },
+    "seconds": 60,
+    "elapsed_with_drain": 60.01,
+    "writes": 1920,
+    "live_check": true,
+    "idle_median_rss_KiB": {
+      "menu": 69200,
+      "monitor": 7168
+    },
+    "idle_cpu_seconds": {
+      "menu": 0.03,
+      "monitor": 0.0
+    },
+    "sampled_peak_rss_KiB": 291456,
+    "sampled_median_rss_KiB": 107288.0,
+    "monitor_final_rss_KiB": 39184,
+    "scanned": 1923,
+    "dropped": 0,
+    "skipped": 0,
+    "errors": 0,
+    "settled_rss_KiB": {
+      "menu": 66560,
+      "monitor": 8448
+    },
+    "child_cpu_seconds_including_sampler": 27.7,
+    "monitor_mode": "focused",
+    "updates": "report only"
+  }
+}

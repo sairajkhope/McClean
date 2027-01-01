@@ -46,52 +46,65 @@ enum Cloud {
 
 struct CloudOptions: View {
   @EnvironmentObject var model: Model
-  @State private var roots = [URL]()
+  @State private var refresh = UUID()
+  var roots: [URL] { model.drives }
   var body: some View {
     VStack(alignment: .leading, spacing: 11) {
       HStack {
-        Picker(
-          "Drive",
-          selection: Binding<URL>(
-            get: { roots.first { Cloud.inside(model.folder.path, $0) } ?? model.folder },
-            set: { url in
-              model.clear()
-              model.folder = url
-              model.localOnly = url == Cloud.iCloud
-            })
-        ) {
-          ForEach(roots, id: \.self) { url in
-            Text(url == Cloud.iCloud ? "iCloud Drive" : url.lastPathComponent).tag(url)
-          }
-        }.frame(maxWidth: 240)
+        if !roots.isEmpty {
+          Picker(
+            "Drive",
+            selection: Binding<URL>(
+              get: { roots.first { Cloud.inside(model.folder.path, $0) } ?? model.folder },
+              set: { url in
+                model.clear()
+                model.folder = url
+                model.localOnly = url == Cloud.iCloud
+              })
+          ) {
+            ForEach(roots, id: \.self) { url in
+              Text(url == Cloud.iCloud ? "iCloud Drive" : url.lastPathComponent).tag(url)
+            }
+          }.frame(maxWidth: 240)
+        }
+        if roots.isEmpty { Text("Synced drives").fontWeight(.medium) }
+        Button {
+          refresh = UUID()
+        } label: {
+          Image(systemName: "arrow.clockwise").frame(width: 26, height: 26)
+        }.buttonStyle(TileStyle()).help("Refresh drives").accessibilityLabel("Refresh drives")
         Spacer()
         Picker("Find", selection: $model.cloudMode) {
           Text("All files").tag(0)
           Text("50 MB or more").tag(1)
           Text("Local duplicates").tag(2)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 360).onChange(of: model.cloudMode) {
+        }.disabled(roots.isEmpty).pickerStyle(.segmented).labelsHidden().frame(width: 360).onChange(
+          of: model.cloudMode
+        ) {
           _, _ in model.clear()
         }
       }
-      if roots.isEmpty {
-        Text("No synced drives found. Sign in to iCloud or set up a drive in Finder.")
-          .foregroundStyle(Color.muted)
-      } else if Cloud.inside(model.folder.path, Cloud.iCloud) {
+      if !roots.isEmpty && Cloud.inside(model.folder.path, Cloud.iCloud) {
         Toggle("Remove downloads only · keep files in iCloud", isOn: $model.localOnly).toggleStyle(
           .switch
         ).onChange(of: model.localOnly) { _, _ in model.resetSelection() }
       }
-      if !model.localOnly {
+      if !roots.isEmpty && !model.localOnly {
         Label(
           "Moving synced files to Trash can delete them on every device.",
           systemImage: "exclamationmark.triangle.fill"
-        ).foregroundStyle(Color(0xa44516))
+        ).foregroundStyle(Color.caution)
       }
-    }.padding(15).panel().disabled(model.scanning).onAppear {
-      roots = Cloud.roots
-      if let first = roots.first, !roots.contains(where: { Cloud.inside(model.folder.path, $0) }) {
-        model.folder = first
-        model.localOnly = first == Cloud.iCloud
+    }.padding(15).panel().disabled(model.scanning || model.loadingDrives).task(id: refresh) {
+      model.loadingDrives = true
+      let found = await Task.detached(priority: .utility) { Cloud.roots }.value
+      guard !Task.isCancelled, model.page == .cloud else { return }
+      model.loadingDrives = false
+      model.drives = found
+      if !found.contains(where: { Cloud.inside(model.folder.path, $0) }) {
+        model.clear()
+        model.folder = found.first ?? Cloud.iCloud
+        model.localOnly = model.folder == Cloud.iCloud
       }
     }
   }

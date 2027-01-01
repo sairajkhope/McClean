@@ -88,6 +88,7 @@ enum Rollback {
     guard !paths.isEmpty else { return try install() }
     try locked {
       guard paths.count <= 5 else { throw ToolError("Too many bundles to protect in one update.") }
+      var backups = [RestorePoint]()
       for path in paths {
         let url = URL(fileURLWithPath: path)
         guard allowed(url) else { throw invalid }
@@ -105,6 +106,7 @@ enum Rollback {
           guard try Self.identity(point.copy) == identity else { throw invalid }
           try JSONEncoder().encode(point).write(
             to: point.folder.appendingPathComponent("record.json"), options: .atomic)
+          backups.append(point)
         } catch {
           try? fm.removeItem(at: point.folder)
           throw error
@@ -125,7 +127,21 @@ enum Rollback {
         else { continue }
         try? fm.removeItem(at: old.folder)
       }
+      // Recheck after cloning. An app may have reopened or updated itself meanwhile.
+      for point in backups {
+        guard
+          NSRunningApplication.runningApplications(withBundleIdentifier: point.identifier).isEmpty,
+          try identity(URL(fileURLWithPath: point.path)) == (
+            point.identifier, point.team, point.version
+          )
+        else { throw ToolError("The app reopened or changed. Quit it and check again.") }
+      }
       try install()
+      for point in backups {
+        guard let current = try? identity(URL(fileURLWithPath: point.path)),
+          current.id == point.identifier, current.team == point.team
+        else { throw ToolError("Couldn’t verify the updated app. Review its restore point.") }
+      }
     }
   }
   static func exchange(_ copy: URL, _ target: URL, existing: Bool) throws {

@@ -19,13 +19,13 @@ version=$(plutil -extract CFBundleShortVersionString raw ui/Info.plist)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 grep -Fxq "version = \"$version\"" Cargo.toml
 arch=$(uname -m)
-base="McClean-$version-$arch"
+base="Lightning-McClean-$version-$arch"
 if [[ "$mode" == local ]]; then base="$base-local"; fi
 mkdir -p build/dist
 work=$(mktemp -d "$PWD/build/archive.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-app="$work/McClean.app"
-ditto build/McClean.app "$app"
+app="$work/Lightning McClean.app"
+ditto "build/Lightning McClean.app" "$app"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]]
 bash scripts/sign.sh "$app" "$identity"
 if [[ "$mode" == release ]]; then
@@ -41,7 +41,7 @@ if [[ "$mode" == release ]]; then
 fi
 ditto -c -k --keepParent "$app" "$work/$base.zip"
 ditto -x -k "$work/$base.zip" "$work/verify"
-verified="$work/verify/McClean.app"
+verified="$work/verify/Lightning McClean.app"
 codesign --verify --deep --strict --all-architectures "$verified"
 if [[ "$mode" == release ]]; then
   xcrun stapler validate "$verified"

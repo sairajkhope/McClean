@@ -1,9 +1,21 @@
-//! Read-only scanner. Only the macOS front end can request a Trash operation.
+//! Storage scanner and headless CLI. Mutations require explicit terminal commands.
+mod clam;
+mod clean;
+mod cli;
 mod cloud;
+mod commands;
 mod developer;
+mod doctor;
 mod duplicates;
 mod history;
+mod inventory;
+mod preferences;
 mod protection;
+mod smart;
+mod timeline;
+mod trash;
+mod tui;
+mod update_cli;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -29,23 +41,33 @@ struct Item {
     token: String,
     identity: String,
     group: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reusable: bool,
 }
 
 #[derive(Default)]
 struct Scan {
+    coverage: protection::Coverage,
+    verified: AtomicU64,
+    requested: AtomicU64,
+    limit_input: bool,
     artifact_dates: bool,
     skipped: AtomicU64,
     visited: AtomicU64,
     signatures: AtomicU64,
+    reused: AtomicU64,
 }
 
 #[derive(Serialize)]
 struct Report {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protection: Option<protection::Summary>,
     items: Vec<Item>,
     skipped: u64,
     visited: u64,
     millis: u128,
     signatures: u64,
+    reused: u64,
 }
 
 fn placeholder(m: &fs::Metadata) -> bool {
@@ -72,6 +94,10 @@ fn file_identity(m: &fs::Metadata) -> String {
 }
 
 fn check_root(path: &Path) -> io::Result<fs::Metadata> {
+    // Darwin follows even the last link for "link/" and "link/.".
+    // Remove these suffixes before lstat, retaining '..' for rejection.
+    let normalized: PathBuf = path.components().collect();
+    let path = normalized.as_path();
     if !path.is_absolute()
         || path.to_str().is_none()
         || path
@@ -92,6 +118,7 @@ fn check_root(path: &Path) -> io::Result<fs::Metadata> {
 #[derive(Default)]
 struct Tree {
     newest: i64,
+    hard_links: bool,
     bytes: u64,
     fingerprint: DefaultHasher,
 }
@@ -144,6 +171,7 @@ impl Scan {
         }
         if !meta.is_dir() {
             if meta.is_file() {
+                tree.hard_links |= meta.nlink() > 1;
                 tree.bytes = tree.bytes.saturating_add(meta.len());
             }
             return true;
@@ -225,6 +253,7 @@ impl Scan {
             identity: file_identity(&m),
             token: format!("{:016x}", tree.fingerprint.finish()),
             group: None,
+            reusable: kind == "Storage" && m.is_dir() && complete && !tree.hard_links,
         })
     }
 
@@ -283,29 +312,53 @@ impl Scan {
             .collect()
     }
 
-    fn files(&self, root: &Path, duplicates: bool, min: u64) -> io::Result<Vec<Item>> {
+    fn walk_files(
+        &self,
+        root: &Path,
+        min: u64,
+        mut collect: impl FnMut(PathBuf, &'static str, fs::Metadata),
+    ) -> io::Result<()> {
         let device = check_root(root)?.dev();
         if root.ancestors().any(protected) {
             return Err(Error::other(
                 "Choose a personal folder outside system and app locations.",
             ));
         }
-        let mut stack = vec![self.children(root)?];
-        let mut results = vec![];
         let cutoff = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64
             - 180 * 86400;
-        let library = env::var_os("HOME").map(|p| PathBuf::from(p).join("Library"));
-        if library.as_ref().is_some_and(|dir| root.starts_with(dir)) {
+        let home = env::var_os("HOME").ok_or_else(|| Error::other("Missing HOME"))?;
+        let library = PathBuf::from(home).join("Library");
+        if root.starts_with(&library) {
             return Err(Error::other("Choose a folder outside your Library."));
         }
-        while let Some(paths) = stack.pop() {
-            for p in paths {
+        // Stream wide directories. Only pending directories need to be retained.
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let entries = if dir == root {
+                fs::read_dir(&dir)?
+            } else {
+                let Ok(entries) = check_root(&dir).and_then(|_| fs::read_dir(&dir)) else {
+                    self.skipped();
+                    continue;
+                };
+                entries
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    self.skipped();
+                    continue;
+                };
+                let p = entry.path();
+                if p.to_str().is_none() {
+                    self.skipped();
+                    continue;
+                }
                 if !visible(&p)
                     || protected(&p)
-                    || Some(&p) == library.as_ref()
+                    || p == library
                     || matches!(
                         extension(&p).as_str(),
                         "app"
@@ -340,31 +393,23 @@ impl Scan {
                 }
                 if m.is_dir() {
                     self.visit();
-                    stack.push(self.optional_children(&p));
+                    stack.push(p);
                 } else if m.is_file() && m.len() >= min && m.nlink() == 1 {
-                    let kind = if duplicates {
-                        "Duplicates"
-                    } else if m.mtime() < cutoff {
+                    let kind = if m.mtime() < cutoff {
                         "Older than 180 days"
                     } else {
                         "Recent"
                     };
-                    if let Some(item) = self.measured_item(&p, kind, m) {
-                        results.push(item)
-                    }
+                    collect(p, kind, m);
                 } else {
                     self.visit();
                 }
             }
         }
-        if duplicates {
-            Ok(duplicates::find(self, results))
-        } else {
-            Ok(results)
-        }
+        Ok(())
     }
 
-    fn run(&self, args: &[String]) -> io::Result<Vec<Item>> {
+    fn run(&self, args: &[String], min: u64, since: i64) -> io::Result<Vec<Item>> {
         let home = PathBuf::from(env::var_os("HOME").ok_or_else(|| Error::other("Missing HOME"))?);
         let mode = args[0].as_str();
         let root = || {
@@ -376,45 +421,32 @@ impl Scan {
             "developer" => developer::scan(self, root()?, false)?,
             "models" => developer::scan(self, &home, true)?,
             "events" => protection::batch(self)?,
-            "malware" => protection::scan(
-                self,
-                root()?,
-                args.get(2)
-                    .map(|s| s.parse::<i64>())
-                    .transpose()
-                    .map_err(Error::other)?
-                    .unwrap_or(0),
-            )?,
-            "cloud" | "cloud-duplicates" => cloud::scan(
-                self,
-                &home,
-                root()?,
-                args.get(2)
-                    .map(|s| s.parse::<u64>())
-                    .transpose()
-                    .map_err(Error::other)?
-                    .unwrap_or(1)
-                    .max(1),
-                mode == "cloud-duplicates",
-            )?,
+            "malware" => protection::scan(self, root()?, since)?,
+            "cloud" | "cloud-duplicates" => {
+                cloud::scan(self, &home, root()?, min.max(1), mode == "cloud-duplicates")?
+            }
             "smart" | "cleanup" => self.cleanup(&home, mode == "smart"),
             "large" | "duplicates" => {
-                let min = match args.get(2) {
-                    Some(s) => s
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|n| *n > 0)
-                        .ok_or_else(|| Error::other("Minimum must be positive bytes."))?,
-                    None => {
-                        if mode == "large" {
-                            50_000_000
-                        } else {
-                            1
-                        }
+                let mut results = vec![];
+                self.walk_files(root()?, min, |p, kind, m| {
+                    let kind = if mode == "duplicates" {
+                        "Duplicates"
+                    } else {
+                        kind
+                    };
+                    if let Some(item) = self.measured_item(&p, kind, m) {
+                        results.push(item);
                     }
-                };
-                self.files(root()?, mode == "duplicates", min)?
+                })?;
+                if mode == "duplicates" {
+                    duplicates::find(self, results)
+                } else {
+                    results
+                }
             }
+            "space-refresh" => inventory::refresh(self, root()?)?,
+            "measure-paths" => inventory::paths(self, &home)?,
+            "photos" => inventory::photos(self, root()?)?,
             "space" => self
                 .children(root()?)?
                 .par_iter()
@@ -483,8 +515,13 @@ impl Scan {
                 .collect()
             }
             "verify" => {
-                let input: Vec<Item> = serde_json::from_reader(io::stdin())?;
-                input
+                let input: Vec<Item> = if self.limit_input {
+                    cli::verify_input(io::stdin().lock())?
+                } else {
+                    serde_json::from_reader(io::stdin().lock())?
+                };
+                self.requested.store(input.len() as u64, Relaxed);
+                let verified: Vec<Item> = input
                     .par_iter()
                     .filter_map(|old| {
                         let now = if old.kind == "Online only" && cloud::in_drive(&home, &old.path)
@@ -501,18 +538,23 @@ impl Scan {
                         if !old.complete
                             || !now.complete
                             || old.token != now.token
+                            || old.bytes != now.bytes
+                            || old.identity != now.identity
+                            || old.directory != now.directory
                             || !developer::still_generated(old)
                         {
                             return None;
                         }
                         if let Some(ref group) = old.group
-                            && duplicates::digest(&now, u64::MAX).ok().as_ref() != Some(group)
+                            && duplicates::digest(&now).ok().as_ref() != Some(group)
                         {
                             return None;
                         }
                         Some(old.clone())
                     })
-                    .collect()
+                    .collect();
+                self.verified.store(verified.len() as u64, Relaxed);
+                verified
             }
             _ => return Err(Error::other("Unknown scan. Try mcclean --help.")),
         };
@@ -552,52 +594,6 @@ fn extension(p: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn main() -> io::Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
-        println!(
-            "McClean • read-only JSON scans\n  mcclean smart | cleanup | apps | startup\n  mcclean malware /folder [changed_since_unix_seconds]\n  mcclean cloud | cloud-duplicates /synced/folder [minimum_bytes]\n  mcclean developer /folder | models\n  mcclean snapshot /folder\n  mcclean space /folder\n  mcclean large | duplicates /folder [minimum_bytes]\n  mcclean related bundle.identifier\n  mcclean verify < items.json"
-        );
-        return Ok(());
-    }
-    if args[0] == "snapshot" {
-        let root = args.get(1).ok_or_else(|| Error::other("Choose a folder"))?;
-        serde_json::to_writer(
-            io::stdout().lock(),
-            &history::snapshot(&Scan::default(), Path::new(root))?,
-        )?;
-        return Ok(());
-    }
-    if args[0] == "events-stream" {
-        return protection::stream();
-    }
-    if args[0] != "events" {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(std::thread::available_parallelism().map_or(2, |n| n.get().min(4)))
-            .build_global()
-            .unwrap();
-    }
-    let scan = Scan {
-        artifact_dates: matches!(args[0].as_str(), "developer" | "models"),
-        ..Scan::default()
-    };
-    let start = Instant::now();
-    let mut items = scan.run(&args)?;
-    items.sort_unstable_by(|a, b| {
-        b.bytes
-            .cmp(&a.bytes)
-            .then_with(|| a.group.cmp(&b.group))
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    serde_json::to_writer(
-        io::stdout().lock(),
-        &Report {
-            items,
-            skipped: scan.skipped.load(Relaxed),
-            visited: scan.visited.load(Relaxed),
-            signatures: scan.signatures.load(Relaxed),
-            millis: start.elapsed().as_millis(),
-        },
-    )?;
-    Ok(())
+fn main() -> std::process::ExitCode {
+    cli::main()
 }

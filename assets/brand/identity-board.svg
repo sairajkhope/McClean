@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="984" viewBox="0 0 1440 984" role="img" aria-labelledby="title desc">
+<title id="title">Lightning McClean identity system</title>
+<desc id="desc">A nine-panel brand system showing the lightning wordmark, geometry, product surface, tagline, palette, typography, app icon, orbit motif and interface actions.</desc>
+<defs><symbol id="bolt" viewBox="0 0 100 100"><polygon points="57,4 17,55 45,55 35,96 85,37 56,37 68,4"/></symbol></defs>
+<rect width="1440" height="984" fill="#262820"/>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif" fill="#262820">
+<text x="32" y="43" font-size="15" fill="#f7f8f2" letter-spacing="1">LIGHTNING McCLEAN</text>
+<text x="1408" y="43" font-size="12" text-anchor="end" fill="#a3a797">IDENTITY SYSTEM / 01</text>
+<g transform="translate(32 80)"><rect width="448" height="280" rx="15" fill="#f7f8f2"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">01 / THE SIGNATURE</text>
+<rect x="42" y="100" width="76" height="76" rx="23" fill="#ddeb63"/>
+<use href="#bolt" x="53" y="111" width="54" height="54" fill="#262820"/>
+<text x="138" y="120" font-size="12" font-weight="700" fill="#262820" letter-spacing="4">LIGHTNING</text>
+<text x="136" y="164" font-size="47" font-weight="600" fill="#262820" letter-spacing="-2">McClean</text>
+<text x="42" y="238" font-size="13" font-weight="400" fill="#686d60" >Local-first. Considered. In your control.</text>
+</g>
+<g transform="translate(496 80)"><rect width="448" height="280" rx="15" fill="#eff1e8"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">02 / CUT FORWARD</text>
+<path d="M80 58V246 M80 60H368" stroke="#e3e6da" fill="none"/>
+<path d="M104 58V246 M80 84H368" stroke="#e3e6da" fill="none"/>
+<path d="M128 58V246 M80 108H368" stroke="#e3e6da" fill="none"/>
+<path d="M152 58V246 M80 132H368" stroke="#e3e6da" fill="none"/>
+<path d="M176 58V246 M80 156H368" stroke="#e3e6da" fill="none"/>
+<path d="M200 58V246 M80 180H368" stroke="#e3e6da" fill="none"/>
+<path d="M224 58V246 M80 204H368" stroke="#e3e6da" fill="none"/>
+<path d="M248 58V246 M80 228H368" stroke="#e3e6da" fill="none"/>
+<path d="M272 58V246 M80 252H368" stroke="#e3e6da" fill="none"/>
+<path d="M296 58V246 M80 276H368" stroke="#e3e6da" fill="none"/>
+<path d="M320 58V246 M80 300H368" stroke="#e3e6da" fill="none"/>
+<path d="M344 58V246 M80 324H368" stroke="#e3e6da" fill="none"/>
+<path d="M368 58V246 M80 348H368" stroke="#e3e6da" fill="none"/>
+<use href="#bolt" x="133" y="48" width="184" height="184" fill="#262820"/>
+<path d="M164 55H290 M164 224H290" stroke="#596326" stroke-width="1" stroke-dasharray="3 5"/>
+<text x="22" y="258" font-size="11" font-weight="400" fill="#686d60" >A flat crown. A stepped waist. A clear point.</text>
+</g>
+<g transform="translate(960 80)"><rect width="448" height="280" rx="15" fill="#f7f8f2"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">03 / MADE FOR YOUR MAC</text>
+<rect x="27" y="58" width="394" height="195" rx="13" fill="white" stroke="#e3e6da"/><rect x="27" y="58" width="88" height="195" rx="13" fill="#eff1e9"/>
+<rect x="39" y="76" width="22" height="22" rx="7" fill="#ddeb63"/>
+<use href="#bolt" x="43" y="79" width="15" height="15" fill="#262820"/>
+<rect x="40" y="119" width="52" height="4" rx="2" fill="#a9ad9e"/>
+<rect x="40" y="140" width="44" height="4" rx="2" fill="#a9ad9e"/>
+<rect x="40" y="161" width="49" height="4" rx="2" fill="#a9ad9e"/>
+<rect x="40" y="182" width="39" height="4" rx="2" fill="#a9ad9e"/>
+<rect x="40" y="203" width="51" height="4" rx="2" fill="#a9ad9e"/>
+<text x="133" y="89" font-size="18" font-weight="600" fill="#262820" letter-spacing="-.6">Overview</text>
+<rect x="132" y="106" width="270" height="102" rx="10" fill="#eff2da"/>
+<text x="148" y="136" font-size="23" font-weight="600" fill="#262820" letter-spacing="-.8">Make room</text>
+<text x="148" y="161" font-size="23" font-weight="600" fill="#262820" letter-spacing="-.8">for what’s next.</text>
+<use href="#bolt" x="331" y="121" width="62" height="62" fill="#ddeb63"/>
+<rect x="148" y="176" width="93" height="16" rx="5" fill="#ddeb63"/>
+<text x="133" y="231" font-size="11" font-weight="400" fill="#686d60" >Storage</text>
+<text x="229" y="231" font-size="11" font-weight="400" fill="#686d60" >Memory</text>
+<text x="332" y="231" font-size="11" font-weight="400" fill="#686d60" >CPU</text>
+</g>
+<g transform="translate(32 376)"><rect width="448" height="280" rx="15" fill="#ddeb63"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#596326" letter-spacing="1.2">04 / THE PROMISE</text>
+<text x="31" y="127" font-size="57" font-weight="600" fill="#262820" letter-spacing="-2.8">A lighter</text>
+<text x="31" y="189" font-size="57" font-weight="600" fill="#262820" letter-spacing="-2.8">Mac.</text>
+<use href="#bolt" x="325" y="153" width="85" height="85" fill="#262820"/>
+<text x="31" y="249" font-size="13" font-weight="400" fill="#596326" >More room for what’s next.</text>
+</g>
+<g transform="translate(496 376)"><rect width="448" height="280" rx="15" fill="#f7f8f2"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">05 / COLOUR, WITH INTENT</text>
+<rect x="24" y="68" width="125" height="119" rx="10" fill="#262820"/>
+<text x="24" y="216" font-size="14" font-weight="500" fill="#262820" >Graphite</text>
+<text x="24" y="237" font-size="11" font-weight="400" fill="#686d60" font-family="monospace">#262820</text>
+<rect x="161" y="68" width="125" height="119" rx="10" fill="#ddeb63"/>
+<text x="161" y="216" font-size="14" font-weight="500" fill="#262820" >Citron</text>
+<text x="161" y="237" font-size="11" font-weight="400" fill="#686d60" font-family="monospace">#DDEB63</text>
+<rect x="298" y="68" width="125" height="119" rx="10" fill="#f7f8f2" stroke="#e3e6da"/>
+<text x="298" y="216" font-size="14" font-weight="500" fill="#262820" >Porcelain</text>
+<text x="298" y="237" font-size="11" font-weight="400" fill="#686d60" font-family="monospace">#F7F8F2</text>
+</g>
+<g transform="translate(960 376)"><rect width="448" height="280" rx="15" fill="#f7f8f2"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">06 / NATIVE, NOT NEUTRAL</text>
+<text x="25" y="166" font-size="122" font-weight="500" fill="#262820" letter-spacing="-7">Aa</text>
+<text x="230" y="124" font-size="20" font-weight="600" fill="#262820" letter-spacing="-.7">System sans</text>
+<text x="230" y="151" font-size="13" font-weight="400" fill="#686d60" >Clear hierarchy.</text>
+<text x="230" y="174" font-size="13" font-weight="400" fill="#686d60" >Tabular figures.</text>
+<text x="27" y="243" font-size="23" font-weight="500" fill="#596326" font-variant-numeric="tabular-nums" letter-spacing="2">0123456789</text>
+</g>
+<g transform="translate(32 672)"><rect width="448" height="280" rx="15" fill="#eff1e8"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">07 / SMALL, BUT DISTINCT</text>
+<rect x="148" y="65" width="152" height="152" rx="35" fill="#ddeb63"/>
+<use href="#bolt" x="176" y="88" width="96" height="96" fill="#262820"/>
+<text x="224" y="251" font-size="12" font-weight="400" fill="#686d60" text-anchor="middle">One mark, from Dock to menu bar.</text>
+</g>
+<g transform="translate(496 672)"><rect width="448" height="280" rx="15" fill="#eff2da"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#596326" letter-spacing="1.2">08 / QUIET MOMENTUM</text>
+<circle cx="262" cy="152" r="67" fill="none" stroke="#596326" stroke-opacity=".14"/>
+<circle cx="262" cy="152" r="99" fill="none" stroke="#596326" stroke-opacity=".14"/>
+<circle cx="262" cy="152" r="132" fill="none" stroke="#596326" stroke-opacity=".14"/>
+<g transform="rotate(8 262 152)">
+<use href="#bolt" x="198" y="88" width="136" height="136" fill="#bcc947"/>
+<use href="#bolt" x="192" y="80" width="136" height="136" fill="#ddeb63"/>
+</g>
+<text x="25" y="248" font-size="13" font-weight="400" fill="#596326" >Forward energy. No noise.</text>
+</g>
+<g transform="translate(960 672)"><rect width="448" height="280" rx="15" fill="#f7f8f2"/>
+<text x="22" y="29" font-size="10" font-weight="500" fill="#686d60" letter-spacing="1.2">09 / YOUR CALL, ALWAYS</text>
+<rect x="30" y="84" width="239" height="49" rx="11" fill="#ddeb63"/>
+<text x="50" y="115" font-size="16" font-weight="600" fill="#262820" >Start Smart Scan</text>
+<text x="235" y="115" font-size="20" font-weight="500" fill="#262820" >↗</text>
+<text x="30" y="174" font-size="21" font-weight="500" fill="#262820" letter-spacing="-.5">Nothing moves without</text>
+<text x="30" y="202" font-size="21" font-weight="500" fill="#262820" letter-spacing="-.5">your review.</text>
+<text x="30" y="250" font-size="12" font-weight="400" fill="#686d60" >Plain language. Deliberate actions.</text>
+</g>
+</g></svg>

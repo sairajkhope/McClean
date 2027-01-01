@@ -4,13 +4,13 @@ use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Snapshot {
-    entries: std::collections::BTreeMap<String, u64>,
-    other: u64,
-    omitted: usize,
-    skipped: u64,
-    visited: u64,
+    pub(crate) entries: std::collections::BTreeMap<String, u64>,
+    pub(crate) other: u64,
+    pub(crate) omitted: usize,
+    pub(crate) skipped: u64,
+    pub(crate) visited: u64,
 }
 
 fn measure(scan: &Scan, path: &Path, dev: u64, depth: u16) -> Option<u64> {

@@ -2,39 +2,61 @@ import Foundation
 
 @main struct UpdateJob {
   static func main() {
-    if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--snapshot" {
-      History.scheduled(CommandLine.arguments[2])
-      return
-    }
-    if CommandLine.arguments.contains("--preview") {
+    guard let mode = UpdateInvocation(Array(CommandLine.arguments.dropFirst())) else { exit(2) }
+    switch mode {
+    case .snapshot(let path): History.scheduled(path)
+    case .standaloneJSON:
+      do {
+        let report = try Maintenance.checkStandalone(managed: Maintenance.caskInventory())
+        FileHandle.standardOutput.write(try report.json())
+      } catch {
+        print(#"{"checked":0,"failed":1,"items":[]}"#)
+        exit(1)
+      }
+    case .preview:
       let (changes, note) = Maintenance.check()
       print(
         "Report only",
         Dictionary(grouping: changes, by: { $0.source.rawValue }).mapValues { $0.count }, note)
-      return
+    case .scheduled:
+      guard DailyJob.authorized, Calendar.current.component(.hour, from: Date()) >= 12 else {
+        return
+      }
+      do { try Maintenance.exclusive(run) } catch { exit(1) }
     }
-    guard DailyJob.enabled, Calendar.current.component(.hour, from: Date()) >= 12 else { return }
+  }
+
+  static func current() -> UpdatePolicy? {
+    guard DailyJob.authorized else { return nil }
+    let policy = UpdatePolicy.load()
+    guard !policy.quiet || QuietTime.reason == nil else { return nil }
+    return policy
+  }
+
+  static func run() throws {
     if let attrs = try? FileManager.default.attributesOfItem(atPath: DailyJob.record.path),
       let last = attrs[.modificationDate] as? Date, Calendar.current.isDateInToday(last)
     {
       return
     }
-    let policy = UpdatePolicy.load()
-    if policy.quiet && QuietTime.reason != nil { return }
-    var lines = [Date().formatted()]
-    if policy.refreshBrew {
+    guard var policy = current() else { return }
+    var report = DailyReport { try Background.store($0, at: DailyJob.record) }
+    if policy.refreshBrew, current()?.refreshBrew == true {
+      try report.checkpoint("Refreshing Homebrew…")
       do {
-        let result = try Maintenance.brewTask("Refresh Homebrew")
-        lines.append(String(result.prefix(200)))
-      } catch { lines.append(error.localizedDescription) }
+        guard let brew = Updates.brew else { throw Maintenance.review }
+        _ = try Tool.run(brew, ["update"], brew: true, timeout: 300)
+        report.entries.append("Homebrew refreshed.")
+      } catch {
+        policy.install.subtract([.cask, .formula])
+        report.entries.append("Homebrew refresh failed. Its upgrades are paused for this run.")
+      }
     }
-    guard DailyJob.enabled else { return }
+    guard DailyJob.authorized else { return }
     let (changes, note) = Maintenance.check()
-    guard DailyJob.enabled else { return }
-    lines.append("\(changes.count) available before updates · " + note)
-    lines += changes.map { "\($0.source.rawValue) · \($0.name) · \($0.current) → \($0.latest)" }
-    lines.append(Maintenance.install(changes.filter(policy.allows), automatic: true))
-    do { try Background.store(Data(lines.joined(separator: "\n").utf8), at: DailyJob.record) } catch
-    { exit(1) }
+    try report.process(changes, note: note, initial: policy, current: current) {
+      change, authorize in
+      Maintenance.apply(change, automatic: true, authorize: authorize)
+    }
   }
 }

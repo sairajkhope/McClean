@@ -13,12 +13,21 @@ enum Background {
   static func enabled(_ label: String) -> Bool {
     FileManager.default.fileExists(atPath: file(label).path)
   }
+  // Foundation can shorten /private/var to /var even when the latter is a link.
+  // Use the physical spelling for both root selection and no-link checks.
+  static func physicalPath(_ url: URL) -> String? {
+    guard url.isFileURL, let resolved = realpath(url.path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(validatingCString: resolved)
+  }
+
   // Restrict state and OAuth files via the opened descriptor, never a link target.
   static func secure(_ url: URL, directory: Bool = false, allowMissing: Bool = false) throws {
-    let invalid = ToolError("Unsafe McClean storage path or permissions.")
-    guard url.standardizedFileURL.path == url.path,
-      url.deletingLastPathComponent().resolvingSymlinksInPath().path
-        == url.deletingLastPathComponent().path
+    let invalid = ToolError("Unsafe Lightning McClean storage path or permissions.")
+    let parent = url.deletingLastPathComponent()
+    // Use lexical normalization here. standardizedFileURL also rewrites existing paths.
+    guard url.isFileURL, !url.path.utf8.contains(0), url.standardized.path == url.path,
+      !url.lastPathComponent.isEmpty, url.path != "/", physicalPath(parent) == parent.path
     else { throw invalid }
     var info = stat()
     if lstat(url.path, &info) != 0 {
@@ -85,6 +94,7 @@ enum Background {
   }
 }
 struct GuardStatus: Codable {
+  var expanded: Bool? = nil
   var scanned = 0, skipped = 0, dropped = 0, errors = 0
   var last = Date()
 }

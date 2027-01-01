@@ -3,6 +3,45 @@ import Foundation
 @main
 struct Tests {
   @MainActor static func main() async throws {
+    menuTests()
+    exclusionTests()
+    searchTests()
+    try await spaceIndexTests()
+    try await smartTests()
+    try await automaticTests()
+    try await careTests()
+    try await treemapTests()
+    try await vendorTests()
+    try await growthTests()
+    try await remoteTests()
+    try await environmentTests()
+    try await photoTests()
+    try await protectionTests()
+    try await deepTests()
+
+    precondition(Brand.name == "Lightning McClean")
+    let bolt = Brand.bolt(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+    precondition(!bolt.isEmpty)
+    precondition(abs(bolt.boundingBoxOfPath.width - 68) < 0.001)
+    precondition(abs(bolt.boundingBoxOfPath.height - 92) < 0.001)
+    // The rebrand must not strand existing history, schedules, or preferences.
+    precondition(Background.support.lastPathComponent == "McClean")
+    precondition(Background.guardLabel == "org.mcclean.file-monitor")
+    precondition(DailyJob.label == "org.mcclean.daily-updates")
+    for page in Page.allCases {
+      let route = MenuDestination(page)
+      precondition(MenuDestination(arguments: ["app"] + route.arguments) == route)
+    }
+    for route in [MenuDestination(.updates, .daily), MenuDestination(.malware, .matches)] {
+      precondition(MenuDestination(arguments: ["app"] + route.arguments) == route)
+    }
+    precondition(
+      MenuDestination(arguments: ["app", "--companion-open", "Overview", "daily"]) == nil)
+    precondition(
+      MenuDestination(arguments: ["app", "--companion-open", "Overview", "matches"]) == nil)
+    precondition(MenuDestination(arguments: ["app", "--companion-open", "/tmp", "page"]) == nil)
+    precondition(
+      MenuDestination(arguments: ["app", "--companion-open", "Overview", "page", "extra"]) == nil)
     let fm = FileManager.default
     let id = "McClean-Test-" + UUID().uuidString
     let root = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("build/tests")
@@ -10,6 +49,7 @@ struct Tests {
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? fm.removeItem(at: root) }
     try featureTests(root.appendingPathComponent("features"))
+    try await workflowTests(root.appendingPathComponent("workflows"))
     try await repeatedCleanup(root.appendingPathComponent("cleanup"))
     let a = root.appendingPathComponent("a.txt")
     let b = root.appendingPathComponent(id + ".txt")
@@ -21,6 +61,13 @@ struct Tests {
     try fm.createSymbolicLink(at: unsafe, withDestinationURL: a)
     precondition((try? Background.secure(unsafe, allowMissing: true)) == nil)
     try fm.removeItem(at: unsafe)
+    let alias = root.appendingPathComponent("alias", isDirectory: true)
+    try fm.createSymbolicLink(at: alias, withDestinationURL: root)
+    precondition(Background.physicalPath(alias) == root.path)
+    precondition((try? Background.secure(alias.appendingPathComponent("a.txt"))) == nil)
+    let dotted = URL(fileURLWithPath: root.path + "/../" + id + "/a.txt")
+    precondition((try? Background.secure(dotted)) == nil)
+    try fm.removeItem(at: alias)
     try fm.linkItem(at: a, to: unsafe)
     precondition((try? Background.secure(unsafe)) == nil)
     try fm.removeItem(at: unsafe)
@@ -29,6 +76,9 @@ struct Tests {
     model.page = .duplicates
     model.report = try Worker().run(["duplicates", root.path])
     precondition(model.items.count == 2 && model.selected.isEmpty)
+    model.query = id + ".txt"
+    precondition(model.review.rows.count == 2)
+    model.query = ""
     model.selectCopies()
     precondition(model.chosen.count == 1)
     let target = model.chosen[0]
@@ -178,6 +228,7 @@ struct Tests {
     }
     print("Native checks passed: updater filtering, job format and cloud sync guards.")
     if CommandLine.arguments.contains("--exercise-trash") {
+      try restoreTarget(in: root.appendingPathComponent("projects"))
       let result = try Worker().run(["large", root.path, "1"])
       let file = result.items.first { $0.path == b.path }!
       var trashed: NSURL?
@@ -372,6 +423,13 @@ struct Tests {
   model.report = try Worker().run(["duplicates", copies.path])
   precondition(model.items.count == 3)
   let paths = model.items
+  model.toggle(paths[0])
+  model.selectCopies()
+  precondition(model.selected.count == 2 && !model.selected.contains(paths[1].id))
+  model.toggle(paths[1])
+  precondition(model.selected.count == 2 && model.notice != nil)
+  model.notice = nil
+  model.resetSelection()
   model.finishCleanup([paths[0]], failures: [], local: false, cloud: false)
   precondition(model.items.count == 2)
   model.finishCleanup([paths[1]], failures: [], local: false, cloud: false)
@@ -385,4 +443,172 @@ struct Tests {
   print(
     "Repeated cleanup passed with staged moves, partial failure, changed files, duplicate groups and local eviction state."
   )
+}
+
+@MainActor private func workflowTests(_ root: URL) async throws {
+  func waitUntil(_ ready: () -> Bool) async throws {
+    for _ in 0..<1000 where !ready() { try await Task.sleep(for: .milliseconds(5)) }
+    precondition(ready(), "Workflow did not finish")
+  }
+  let child = root.appendingPathComponent("Child")
+  try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+  for mb in [11, 51, 101] {
+    let file = child.appendingPathComponent("File-\(mb)")
+    try Data().write(to: file)
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: UInt64(mb * 1_000_000))
+    try handle.close()
+  }
+  let model = Model()
+  model.go(.space)
+  model.folder = root
+  model.scan()
+  try await waitUntil { !model.scanning }
+  precondition(model.items.count == 1 && model.notice == nil)
+  model.query = "Child"
+  model.explore(child)
+  try await waitUntil { !model.scanning }
+  precondition(model.canGoBack && model.folder == child && model.query.isEmpty)
+  model.back()
+  precondition(
+    model.folder == root && model.query == "Child" && model.showingSnapshot && !model.scanning)
+  model.explore(child)
+  model.cancelScan()
+  precondition(model.folder == root && model.review.rows.count == 1)
+  model.go(.large)
+  model.folder = child
+  model.scan()
+  try await waitUntil { !model.scanning }
+  precondition(model.review.rows.count == 2)
+  model.toggle(model.items.min(by: { $0.bytes < $1.bytes })!)
+  model.setThreshold(100)
+  precondition(!model.scanning && model.review.rows.count == 1 && model.selected.count == 1)
+  model.setThreshold(10)
+  precondition(model.scanning)
+  model.cancelScan()
+  precondition(model.threshold == 100 && model.chosen.count == 1)
+  model.resetFilters()
+  precondition(model.threshold == 50 && model.review.rows.count == 2)
+  model.setThreshold(10)
+  try await waitUntil { !model.scanning }
+  precondition(model.review.rows.count == 3 && model.selected.isEmpty)
+  model.go(.cloud)
+  precondition(model.driveUnavailable && model.localOnly && !model.canGoBack)
+
+  let remote = RemoteModel()
+  remote.rows = ["Archive", "Code"].map {
+    RemoteFile(Name: $0, Size: 1, ModTime: "", IsDir: false, remoteID: $0)
+  }
+  remote.selection = ["Archive"]
+  remote.query = "code"
+  precondition(remote.visible.map(\.Name) == ["Code"] && remote.chosen.map(\.Name) == ["Archive"])
+  remote.rows.removeLast()
+  precondition(remote.visible.isEmpty)
+  remote.reset()
+  precondition(remote.visible.isEmpty && remote.chosen.isEmpty && !remote.loaded)
+
+  let updates = UpdateModel()
+  let first = Change(source: .formula, name: "Tool", current: "1", latest: "2")
+  let second = Change(source: .npm, name: "Editor", current: "2", latest: "3")
+  let changed = Change(source: .npm, name: "Editor", current: "2", latest: "4")
+  updates.check { ([first, second], "Fixture") }
+  try await waitUntil { !updates.busy }
+  updates.selected = [first.id, second.id]
+  precondition(updates.counts[.formula] == 1 && updates.counts[.npm] == 1)
+  updates.filter = .formula
+  precondition(updates.visible.map(\.id) == [first.id])
+  updates.filter = nil
+  updates.query = "editor"
+  precondition(updates.visible.map(\.id) == [second.id])
+  updates.check { ([first, changed], "Fixture") }
+  try await waitUntil { !updates.busy }
+  precondition(updates.selected == [first.id])
+  updates.check {
+    while !Task.isCancelled { Thread.sleep(forTimeInterval: 0.001) }
+    return ([], "Discard")
+  }
+  try await waitUntil { updates.checking }
+  updates.cancelCheck()
+  try await waitUntil { !updates.busy }
+  precondition(updates.apps.count == 2 && updates.selected == [first.id])
+  var battery = PowerReport()
+  battery.add("2026-12-23 21:14:33 +0530 Assertions PID 91(Demo) Created PreventSystemSleep")
+  precondition(battery.ranking.first?.longest == 0)
+  print("Navigation, thresholds, cloud selection, update cancellation and sleep durations passed.")
+}
+
+@MainActor private func searchTests() {
+  precondition(Set(Page.tools(matching: "")) == Set(Page.allCases))
+  precondition(Page.tools(matching: "cargo") == [.developer])
+  precondition(Page.tools(matching: "google DRIVE") == [.remote])
+  precondition(Page.tools(matching: "restore").first == .updates)
+  let model = Model()
+  model.page = .large
+  func row(_ path: String, _ kind: String) -> Item {
+    Item(path: path, kind: kind, token: "", identity: "", bytes: 60_000_000, modified: 0,
+      directory: false, complete: true, group: nil)
+  }
+  let rows = [row("/a/café.swift", "Project files"), row("/a/CAFETERIA", "Images")]
+  model.report = Report(items: rows, skipped: 0, visited: 2, millis: 0, signatures: nil)
+  model.query = "CAFE"
+  precondition(model.review.rows.count == 2)
+  model.threshold = 100
+  precondition(model.review.rows.isEmpty)
+  model.threshold = 50
+  model.query += "   proj"
+  precondition(model.review.rows.map(\.path) == [rows[0].path])
+  model.query = "cafe"
+  precondition(model.review.rows.count == 2)
+  model.filter = "Images"
+  precondition(model.review.rows.map(\.path) == [rows[1].path])
+  model.report = Report(items: rows.reversed(), skipped: 0, visited: 2, millis: 0, signatures: nil)
+  model.query = "cafeteria"
+  precondition(model.review.rows.map(\.path) == [rows[1].path])
+  model.resetFilters()
+  precondition(model.review.rows.count == 2)
+  var fallback = ResultSearch(budget: 1)
+  precondition(fallback.matching(rows, "cafe .SWIFT") == [0])
+  precondition(fallback.matching(rows, "unknown").isEmpty)
+}
+
+// Optional end-to-end Finder recovery test, confined to two generated projects.
+@MainActor private func restoreTarget(in root: URL) throws {
+  let fm = FileManager.default
+  try fm.createDirectory(at: root, withIntermediateDirectories: false)
+  defer { try? fm.removeItem(at: root) }
+  for name in ["Source-A", "Source-B"] {
+    let project = root.appendingPathComponent(name)
+    try fm.createDirectory(
+      at: project.appendingPathComponent("target"), withIntermediateDirectories: true)
+    for part in ["Cargo.toml", "target/.rustc_info.json", "target/Test.bin"] {
+      try Data("Disposable".utf8).write(to: project.appendingPathComponent(part))
+    }
+  }
+  let model = Model()
+  model.go(.developer)
+  model.folder = root
+  model.report = try Worker().run(["developer", root.path])
+  let all = model.items
+  precondition(all.count == 2)
+  model.toggle(all[0])
+  model.query = "hidden"
+  precondition(model.chosen.count == 1 && model.review.rows.isEmpty)
+  model.confirm = true
+  precondition(model.chosen.first?.path == all[0].path)
+  model.confirm = false
+  model.query = ""
+  var trashed: NSURL?
+  let failed = try Model.move([all[0]], keeping: []) { url in
+    precondition(url.path.hasPrefix(root.path + "/") && url.lastPathComponent == "target")
+    try fm.trashItem(at: url, resultingItemURL: &trashed)
+  }
+  guard let original = trashed as URL? else { fatalError("Fixture move failed") }
+  model.finishCleanup([all[0]], failures: failed, local: false, cloud: false)
+  model.toggle(all[1])
+  let selected = model.chosen.map(\.id)
+  try fm.moveItem(at: original, to: all[0].url)
+  precondition(failed.isEmpty && selected == [all[1].id] && !model.scanning)
+  let restored = try Data(contentsOf: all[0].url.appendingPathComponent("Test.bin"))
+  precondition(restored == Data("Disposable".utf8))
+  print("Disposable target restored. Second project selectable without a rescan.")
 }

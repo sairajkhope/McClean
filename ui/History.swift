@@ -64,7 +64,7 @@ struct StorageSnapshot: Codable, Identifiable, Sendable {
       Delta(name: $0, before: old.summary.entries[$0], after: summary.entries[$0], aggregate: false)
     }
     return rows.filter { $0.change != 0 || $0.before == nil || $0.after == nil }.sorted {
-      abs($0.change) > abs($1.change)
+      abs($0.change) == abs($1.change) ? $0.name < $1.name : abs($0.change) > abs($1.change)
     }
   }
 }
@@ -73,6 +73,14 @@ enum History {
   static let label = "org.mcclean.storage"
   static let file = Background.support.appendingPathComponent("storage.json")
   static let status = Background.support.appendingPathComponent("storage-status.txt")
+  static let captured = Notification.Name("org.mcclean.storage.didCapture")
+
+  struct AlertSaveFailure: LocalizedError {
+    let snapshots: [StorageSnapshot]
+    var errorDescription: String? {
+      "History saved. Growth alerts couldn’t be updated. Check the local rules file."
+    }
+  }
   static var tracked: String? {
     guard let plist = NSDictionary(contentsOf: Background.file(label)),
       let args = plist["ProgramArguments"] as? [String], args.count == 3, args[1] == "--snapshot"
@@ -115,9 +123,7 @@ enum History {
       id: UUID(), date: Date(), root: root, free: attrs?[.systemFreeSize] as? Int64,
       summary: summary)
   }
-  @discardableResult static func save(_ snapshot: StorageSnapshot?, at url: URL = file) throws
-    -> [StorageSnapshot]
-  {
+  fileprivate static func withLock<T>(_ url: URL, _ action: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
@@ -126,15 +132,27 @@ enum History {
     guard fd >= 0 else { throw ToolError("History lock unavailable.") }
     defer { close(fd) }
     guard flock(fd, LOCK_EX) == 0 else { throw ToolError("History in use.") }
-    var all = [StorageSnapshot]()
-    if let snapshot { all = Array((try load(url) + [snapshot]).suffix(30)) }
-    let data = try JSONEncoder().encode(all)
-    if url == file {
-      try Background.store(data, at: url)
-    } else {
-      try data.write(to: url, options: .atomic)
+    return try action()
+  }
+  @discardableResult static func save(_ snapshot: StorageSnapshot?, at url: URL = file) throws
+    -> [StorageSnapshot]
+  {
+    try withLock(url) {
+      var all = [StorageSnapshot]()
+      if let snapshot { all = Array((try load(url) + [snapshot]).suffix(30)) }
+      let data = try JSONEncoder().encode(all)
+      if url == file {
+        try Background.store(data, at: url)
+      } else {
+        try data.write(to: url, options: .atomic)
+      }
+      do {
+        try GrowthRules(history: url).refresh(all)
+      } catch {
+        throw AlertSaveFailure(snapshots: all)
+      }
+      return all
     }
-    return all
   }
   static func scheduled(_ root: String) {
     guard tracked == root else { return }
@@ -158,8 +176,16 @@ enum History {
       else { throw ToolError("Local volume unavailable.") }
       let snapshot = try capture(root)
       if tracked == root {
-        try save(snapshot)
-        try Background.store(Data((today + "\nCaptured today").utf8), at: status)
+        let note: String
+        do {
+          try save(snapshot)
+          note = "Captured today"
+        } catch is AlertSaveFailure {
+          note = "Captured today. Check growth rules in Storage Time Machine."
+        }
+        try Background.store(Data((today + "\n" + note).utf8), at: status)
+        // Wake open screens only. No names, paths, byte counts or actions cross processes.
+        DistributedNotificationCenter.default().post(name: captured, object: nil)
       }
     } catch {
       if tracked == root {
@@ -172,11 +198,159 @@ enum History {
   static func dailyStatus(_ root: String) -> String {
     let prefix = stamp(root) + "\n"
     guard let text = try? String(contentsOf: status, encoding: .utf8), text.hasPrefix(prefix) else {
-      return "Checks hourly while signed in. Keep McClean in its current location."
+      return "Checks hourly while signed in. Keep Lightning McClean in its current location."
     }
     return String(text.dropFirst(prefix.count))
   }
   static func stamp(_ root: String) -> String {
     Calendar.current.startOfDay(for: Date()).description + "|" + root
+  }
+}
+
+// Automatic review is a small projection of the same two snapshots shown in the
+// app. Persist only their IDs and a net change, never a second copy of the paths.
+struct GrowthRule: Codable, Equatable, Sendable, Identifiable {
+  enum Review: String, CaseIterable, Codable, Sendable {
+    case space = "Space Explorer"
+    case developer = "Developer Cleanup"
+    case large = "Large Files"
+    case duplicates = "Duplicates"
+  }
+  struct Event: Codable, Equatable, Sendable {
+    let before, after: UUID
+    let date: Date
+    let change: Int64
+    var dismissed = false
+  }
+  static let limits: [Int64] = [100, 500, 1_000, 2_000, 5_000, 10_000, 25_000]
+  let root: String
+  var id: String { root }
+  var enabled = true
+  var thresholdMB: Int64 = 1_000
+  var individual = false
+  var contains = ""
+  var review = Review.space
+  var event: Event?
+  var threshold: Int64 { thresholdMB * 1_000_000 }
+
+  var valid: Bool {
+    root.hasPrefix("/") && !root.utf8.contains(0) && root.utf8.count <= 1024
+      && URL(fileURLWithPath: root, isDirectory: true).standardized.path == root
+      && Self.limits.contains(thresholdMB) && contains.utf8.count <= 256
+  }
+
+  static func safeName(_ name: String) -> Bool {
+    !name.isEmpty && name != "." && name != ".." && !name.utf8.contains(47)
+      && !name.utf8.contains(0)
+  }
+
+  func candidates(from before: StorageSnapshot, to after: StorageSnapshot) -> [StorageSnapshot
+    .Delta]
+  {
+    guard enabled, valid, before.root == root, after.root == root, before.id != after.id,
+      before.summary.skipped == 0, after.summary.skipped == 0, before.date <= after.date
+    else { return [] }
+    if !individual && after.summary.total - before.summary.total < threshold { return [] }
+    return after.changes(from: before).filter { row in
+      guard !row.aggregate && Self.safeName(row.name) && row.change > 0 else { return false }
+      return !individual
+        || (row.change >= threshold
+          && (contains.isEmpty || row.name.localizedCaseInsensitiveContains(contains)))
+    }
+  }
+
+  mutating func evaluate(_ snapshots: [StorageSnapshot]) {
+    let old = event
+    event = nil
+    guard enabled, valid else { return }
+    var matches = snapshots.reversed().lazy.filter { [root] in $0.root == root }.makeIterator()
+    guard let after = matches.next(), let before = matches.next(),
+      before.id != after.id, before.date <= after.date,
+      before.summary.skipped == 0, after.summary.skipped == 0
+    else { return }
+    let change: Int64
+    if individual {
+      guard let largest = candidates(from: before, to: after).first else { return }
+      change = largest.change
+    } else {
+      change = after.summary.total - before.summary.total
+      guard change >= threshold else { return }
+    }
+    event = Event(
+      before: before.id, after: after.id, date: after.date, change: change,
+      dismissed: old?.after == after.id && old?.dismissed == true)
+  }
+}
+
+struct GrowthRules: Sendable {
+  static let capacity = 12
+  let history: URL
+  init(history: URL = History.file) { self.history = history }
+  var file: URL { history.appendingPathExtension("rules") }
+  private var invalid: ToolError {
+    ToolError("Growth rules couldn’t be verified. Check permissions for the local history folder.")
+  }
+
+  func load() throws -> [GrowthRule] {
+    if !FileManager.default.fileExists(atPath: file.path) { return [] }
+    try Background.secure(file)
+    let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    guard bytes > 0, bytes <= 128 * 1024 else { throw invalid }
+    let rules = try JSONDecoder().decode([GrowthRule].self, from: Data(contentsOf: file))
+    guard rules.count <= Self.capacity, Set(rules.map(\.root)).count == rules.count,
+      rules.allSatisfy(\.valid)
+    else { throw invalid }
+    return rules
+  }
+
+  private func write(_ rules: [GrowthRule]) throws {
+    let data = try JSONEncoder().encode(rules)
+    guard data.count <= 128 * 1024 else { throw invalid }
+    if history == History.file {
+      try Background.store(data, at: file)
+    } else {
+      try Background.secure(file, allowMissing: true)
+      try data.write(to: file, options: .atomic)
+      try Background.secure(file)
+    }
+  }
+
+  // History.save holds the same lock in the scheduled helper and the desktop.
+  fileprivate func refresh(_ snapshots: [StorageSnapshot]) throws {
+    let existing = try load()
+    guard !existing.isEmpty else { return }
+    var next = existing
+    for i in next.indices { next[i].evaluate(snapshots) }
+    if next != existing { try write(next) }
+  }
+
+  enum Change: Sendable {
+    case save(GrowthRule)
+    case remove(String)
+    case dismiss(String, UUID, Bool)
+  }
+  @discardableResult func apply(_ change: Change) throws -> [GrowthRule] {
+    try History.withLock(history) {
+      var rules = try load()
+      switch change {
+      case .save(var rule):
+        guard rule.valid else { throw invalid }
+        rules.removeAll { $0.root == rule.root }
+        guard rules.count < Self.capacity else {
+          throw ToolError("Remove a rule before adding another folder. The limit is 12.")
+        }
+        rule.event = nil
+        rule.evaluate(try History.load(history))
+        rules.append(rule)
+      case .remove(let root):
+        rules.removeAll { $0.root == root }
+      case .dismiss(let root, let after, let value):
+        guard let i = rules.firstIndex(where: { $0.root == root && $0.event?.after == after })
+        else { throw ToolError("A newer snapshot is available. Refresh to review it.") }
+        rules[i].event?.dismissed = value
+      }
+      try write(rules)
+      return rules
+    }
   }
 }

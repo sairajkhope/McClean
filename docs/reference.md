@@ -18,11 +18,6 @@ MacPaw documents these user actions for the X generation. Its [App Store edition
 
 Static inspection with REA identified CleanMyMac **5.7.7**. The English menu resources list Smart Care, Cleanup, Performance, Applications, Protection, My Clutter and Space Lens. These labels establish the newer product's navigation vocabulary only.
 
-| Bundle resource | REA evidence ID |
-| --- | --- |
-| `Contents/Info.plist` | `ev_16b23bc014e5bcf87f378ee2bc7f1ee35e6f33cd63c529fed9e1b27896f29cc8` |
-| `Contents/Resources/en.lproj/Localizable.strings` | `ev_76c537020a5f7c8c0223d63fa9a86a9e4093ebebb9a80750ac9407f9c3b626ed` |
-
 The original workflow study used documentation and metadata. The [0.4 benchmark](benchmark.md) subsequently exercised Space Lens in both versions on a synthetic folder. The documentation and bundle metadata leave the underlying scan rules, app ownership heuristics, [Safety Database](https://macpaw.com/support/cleanmymac-x/knowledgebase/safety-database) contents and malware detection logic unknown. A matching category label alone cannot establish that two cleaners will select the same files.
 
 ## 0.2 coverage

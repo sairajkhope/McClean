@@ -11,16 +11,6 @@ enum Provider: String, CaseIterable, Sendable {
     case .onedrive: "onedrive"
     }
   }
-  var config: URL { Background.support.appendingPathComponent("Accounts/" + backend + ".conf") }
-  var linked: Bool { FileManager.default.fileExists(atPath: config.path) }
-  func disconnect() throws {
-    try Background.prepare(config.deletingLastPathComponent())
-    for url in [config.appendingPathExtension("old"), config]
-    where FileManager.default.fileExists(atPath: url.path) {
-      try Background.secure(url)
-      guard unlink(url.path) == 0 else { throw ToolError("Could not disconnect account.") }
-    }
-  }
   var prefix: String { "mcclean-" + backend + ":" }
 }
 
@@ -50,44 +40,13 @@ enum Remote {
     }
   }
   static func request(_ provider: Provider, _ args: [String]) throws -> Data {
-    guard let exe = executable else { throw ToolError("Install rclone to use direct accounts.") }
-    try Background.prepare(provider.config.deletingLastPathComponent())
-    try Background.secure(provider.config, allowMissing: args.first == "config")
-    try Background.secure(provider.config.appendingPathExtension("old"), allowMissing: true)
-    let timeout: Double = args.first == "config" ? 300 : 90
-    let (code, data) = try Tool.command(
-      exe,
-      args + [
-        "--config", provider.config.path, "--retries", "1", "--low-level-retries", "2", "--timeout",
-        "30s", "--ask-password=false",
-      ], brew: true, timeout: timeout)
-    guard code == 0 else {
-      throw ToolError(
-        "The provider could not complete the request. Check access, your connection or reconnect the account."
-      )
-    }
-    return data
-  }
-  static func connect(_ p: Provider) throws {
-    guard !p.linked else { throw ToolError("Account already linked.") }
-    do {
-      _ = try request(
-        p,
-        [
-          "config", "create", String(p.prefix.dropLast()), p.backend, "config_is_local=true",
-          "--no-output",
-        ])
-      try Background.secure(p.config)
-      _ = try request(p, ["lsjson", p.prefix, "--stat"])
-    } catch {
-      try? p.disconnect()
-      throw error
-    }
+    try RemoteAccount(provider).request(provider, args)
   }
   static func location(_ p: Provider, _ parts: [String]) throws -> String {
     guard
       parts.allSatisfy({
-        !$0.isEmpty && !$0.contains("/") && $0 != "." && $0 != ".." && !$0.contains("\0")
+        !$0.isEmpty && !$0.contains("/") && $0 != "." && $0 != ".."
+          && !$0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
       })
     else { throw ToolError("Invalid cloud path.") }
     return p.prefix + parts.joined(separator: "/")
@@ -97,9 +56,10 @@ enum Remote {
   ) throws -> [RemoteFile] {
     let data = try run(provider, ["lsjson", location(provider, path)])
     let rows = try JSONDecoder().decode([RemoteFile].self, from: data)
-    let names = Dictionary(grouping: rows, by: { $0.Name })
-    let ids = Dictionary(grouping: rows, by: { $0.id })
-    guard rows.allSatisfy({ $0.valid && names[$0.Name]?.count == 1 && ids[$0.id]?.count == 1 })
+    var names = Set<String>()
+    var ids = Set<String>()
+    guard
+      rows.allSatisfy({ $0.valid && names.insert($0.Name).inserted && ids.insert($0.id).inserted })
     else {
       throw ToolError(
         "Ambiguous or unsupported file names in this folder. Review them on the provider’s site.")
@@ -112,7 +72,7 @@ enum Remote {
     _ provider: Provider, _ path: [String], files: [RemoteFile],
     run: (Provider, [String]) throws -> Data = request
   ) throws -> Int {
-    guard !files.isEmpty,
+    guard !files.isEmpty, Set(files.map(\.id)).count == files.count,
       files.allSatisfy({ !$0.IsDir && $0.valid && $0.remoteID?.isEmpty == false })
     else { throw ToolError("Only individual files with stable IDs can be removed.") }
     var done = 0
@@ -148,27 +108,76 @@ enum Remote {
 @MainActor final class RemoteModel: ObservableObject {
   @Published var provider = Provider.drive
   @Published var path = [String]()
-  @Published var rows = [RemoteFile]()
+  @Published var rows = [RemoteFile]() { didSet { filter() } }
+  private(set) var visible = [RemoteFile]()
+  @Published private(set) var loaded = false
   @Published var selection = Set<String>()
   @Published var busy = false
   @Published var tip = "Connect a provider or browse a linked account."
-  @Published var query = ""
+  @Published var query = "" { didSet { filter() } }
   @Published var prompt = ""
   @Published var hasTool = Remote.executable != nil
+  @Published private(set) var accounts = [RemoteAccount]()
+  @Published private(set) var active: RemoteAccount?
+  @Published var nickname = ""
+  var linked: Bool { active != nil }
+  var label: String { nickname.trimmingCharacters(in: .whitespacesAndNewlines) }
+  var validLabel: Bool { RemoteAccount.accepts(label, among: accounts) }
   var chosen: [RemoteFile] { rows.filter { selection.contains($0.id) } }
-  var linked: Bool { provider.linked }
+
+  private func filter() {
+    visible = query.isEmpty ? rows : rows.filter { $0.Name.localizedCaseInsensitiveContains(query) }
+  }
+
+  func refreshConnection() {
+    guard !busy else { return }
+    hasTool = Remote.executable != nil
+    let candidates = RemoteAccount.discover(provider)
+    if candidates != accounts {
+      accounts = candidates
+      select(candidates.first { $0.id == active?.id } ?? candidates.first)
+    }
+  }
+
   func reset() {
+    guard !busy else { return }
+    accounts = RemoteAccount.discover(provider)
+    select(accounts.first)
+  }
+
+  func select(_ account: RemoteAccount?) {
+    guard !busy, account == nil || account?.provider == provider else { return }
+    active = account
+    loaded = false
     path = []
     rows = []
     selection = []
     query = ""
+    prompt = ""
+    nickname = ""
     tip = linked ? "Refresh to load this account." : "Sign in with your provider to continue."
   }
+
+  func add() {
+    nickname = ""
+    prompt = "Connect"
+  }
+
   func perform(_ command: String, folder: [String]? = nil) {
-    guard !busy else { return }
+    guard !busy, command != "Remove" || !selection.isEmpty else { return }
     let p = provider
-    let folder = folder ?? path
-    let items = chosen
+    let folder = command == "Connect" ? [] : (folder ?? path)
+    let target: RemoteAccount
+    if command == "Connect" {
+      guard validLabel else { return }
+      target = RemoteAccount(p, key: UUID(), label: label)
+    } else if command == "Install" {
+      target = RemoteAccount(p)
+    } else {
+      guard let active, active.provider == p else { return }
+      target = active
+    }
+    let items = command == "Remove" ? chosen : []
     busy = true
     tip =
       command == "Connect"
@@ -184,40 +193,48 @@ enum Remote {
             return ([], "Connector installed. Select a provider to sign in.")
           }
           if command == "Disconnect" {
-            try p.disconnect()
+            try target.disconnect()
             return (
               [],
               "Local credentials removed. Revoke access with the provider to invalidate its grant."
             )
           }
-          if command == "Connect" { try Remote.connect(p) }
+          if command == "Connect" {
+            try target.connect()
+            return ([], "Connected. Refresh to browse your account.")
+          }
           if command == "Remove" {
-            let count = try Remote.remove(p, folder, files: items)
+            let count = try Remote.remove(p, folder, files: items, run: target.request)
             return ([], "\(count) removed · Refresh to check other changes")
           }
-          let list = try Remote.list(p, folder)
+          let list = try Remote.list(p, folder, run: target.request)
           return (list, "\(list.count) entries · largest files first")
         }.value
+        busy = false
         hasTool = Remote.executable != nil
-        if command == "Remove" {
+        if command == "Connect" || command == "Disconnect" || command == "Install" {
+          accounts = RemoteAccount.discover(provider)
+          select(accounts.first { $0.id == target.id } ?? accounts.first)
+        } else if command == "Remove" {
           let removed = Set(items.map(\.id))
           rows.removeAll { removed.contains($0.id) }
         } else {
+          if path != folder { query = "" }
+          path = folder
           rows = result.0
+          loaded = true
         }
-        tip = result.1
-        if path != folder || command == "Disconnect" { query = "" }
-        path = command == "Disconnect" ? [] : folder
         selection = []
+        tip = result.1
       } catch {
-        tip = error.localizedDescription
+        busy = false
         if let partial = error as? PartialRemoteRemoval {
           rows.removeAll { partial.removed.contains($0.id) }
         }
-        if command == "Disconnect" { rows = [] }
-        selection = []
+        if command == "Disconnect" { reset() }
+        if command == "Remove" { selection = [] }
+        tip = error.localizedDescription
       }
-      busy = false
     }
   }
 }
@@ -231,13 +248,44 @@ struct RemoteView: View {
         if account.busy { ProgressView().controlSize(.small) }
         if account.linked {
           Button("Disconnect") { account.prompt = "Disconnect" }.buttonStyle(.bordered)
-          Button("Refresh") { account.perform("Refresh") }.buttonStyle(ActionStyle())
+          if account.hasTool {
+            Button("Refresh") { account.perform("Refresh") }.buttonStyle(ActionStyle())
+          } else {
+            Button("Install rclone") { account.prompt = "Install" }.buttonStyle(ActionStyle())
+          }
         }
       }
       Picker("Provider", selection: $account.provider) {
         ForEach(Provider.allCases, id: \.self) { p in Text(p.rawValue).tag(p) }
       }.labelsHidden().pickerStyle(.segmented).onChange(of: account.provider) { _, _ in
         account.reset()
+      }
+      if let active = account.active {
+        HStack(spacing: 10) {
+          Picker(
+            "Account",
+            selection: Binding(
+              get: { active.id },
+              set: { id in
+                account.select(account.accounts.first { $0.id == id })
+              })
+          ) {
+            ForEach(account.accounts) { item in Text(item.label).tag(item.id) }
+          }.pickerStyle(.menu).buttonStyle(.bordered)
+            .frame(maxWidth: 270, alignment: .leading).help(
+              "Switching accounts clears the selection")
+          Button("Add Account…") { account.add() }.buttonStyle(.bordered).disabled(!account.hasTool)
+          Spacer()
+          Button {
+            account.prompt = "Search"
+          } label: {
+            Label("Search Subfolders", systemImage: "magnifyingglass")
+          }.buttonStyle(.bordered).disabled(!account.hasTool || !account.selection.isEmpty)
+            .help(
+              account.selection.isEmpty
+                ? "Search paths or find duplicate candidates"
+                : "Clear the selection before searching subfolders")
+        }
       }
       Text(account.tip).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
       if !account.linked {
@@ -252,7 +300,7 @@ struct RemoteView: View {
             account.hasTool
               ? "Connect \(account.provider.rawValue)" : "Install rclone with Homebrew"
           ) {
-            account.prompt = account.hasTool ? "Connect" : "Install"
+            if account.hasTool { account.add() } else { account.prompt = "Install" }
           }.buttonStyle(ActionStyle())
         }.frame(maxWidth: .infinity, maxHeight: .infinity).panel()
       } else {
@@ -261,92 +309,150 @@ struct RemoteView: View {
             account.perform("Browse", folder: Array(account.path.dropLast()))
           } label: {
             Image(systemName: "arrow.up")
-          }.disabled(account.path.isEmpty)
+          }.buttonStyle(TileStyle()).disabled(account.path.isEmpty).accessibilityLabel(
+            "Parent folder"
+          ).help("Parent folder")
           Text("/" + account.path.joined(separator: "/")).lineLimit(1).truncationMode(.middle)
           Spacer()
-          TextField("Search this folder", text: $account.query).frame(width: 185)
+          SearchBox(prompt: "Search this folder", query: $account.query).frame(width: 185)
         }
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(
-              account.rows.filter {
-                account.query.isEmpty || $0.Name.localizedCaseInsensitiveContains(account.query)
-              }
-            ) { row in
-              Button {
-                if row.IsDir {
-                  account.perform("Browse", folder: account.path + [row.Name])
-                } else if !account.selection.insert(row.id).inserted {
-                  account.selection.remove(row.id)
-                }
-              } label: {
-                HStack {
-                  Image(
-                    systemName: row.IsDir
-                      ? "folder.fill"
-                      : account.selection.contains(row.id) ? "checkmark.square.fill" : "square"
-                  ).foregroundStyle(Color.sea)
-                  Text(row.Name).lineLimit(1).truncationMode(.middle)
-                  Spacer()
+        let visible = account.visible
+        let hidden =
+          account.selection.isEmpty || account.query.isEmpty
+          ? 0
+          : account.selection.count
+            - visible.reduce(0) { $0 + (account.selection.contains($1.id) ? 1 : 0) }
+        if visible.isEmpty {
+          WorkflowState(
+            symbol: "icloud",
+            title: account.busy
+              ? "Loading…"
+              : !account.loaded
+                ? "Ready to browse" : account.rows.isEmpty ? "Empty folder" : "No matching files",
+            detail: account.busy
+              ? ""
+              : !account.loaded
+                ? "Refresh to load this account."
+                : account.rows.isEmpty
+                  ? "There are no entries here." : "Clear the search to see this folder.",
+            loading: account.busy
+          ).panel()
+        } else {
+          ScrollView {
+            LazyVStack(spacing: 0) {
+              ForEach(visible) { row in
+                Button {
                   if row.IsDir {
-                    Image(systemName: "chevron.right")
-                  } else {
-                    Text(size(row.Size)).foregroundStyle(Color.muted)
+                    account.perform("Browse", folder: account.path + [row.Name])
+                  } else if !account.selection.insert(row.id).inserted {
+                    account.selection.remove(row.id)
                   }
-                }.padding(14).contentShape(Rectangle())
-              }.disabled(!row.IsDir && row.remoteID?.isEmpty != false)
-              Divider()
+                } label: {
+                  HStack {
+                    Image(
+                      systemName: row.IsDir
+                        ? "folder.fill"
+                        : account.selection.contains(row.id) ? "checkmark.square.fill" : "square"
+                    ).foregroundStyle(Color.sea)
+                    Text(row.Name).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if row.IsDir {
+                      Image(systemName: "chevron.right")
+                    } else {
+                      if row.remoteID?.isEmpty != false {
+                        Text("Read only").font(.caption).foregroundStyle(Color.muted)
+                      }
+                      Text(row.Size < 0 ? "Unknown" : size(row.Size)).monospacedDigit()
+                        .foregroundStyle(Color.muted)
+                    }
+                  }.padding(14).background(
+                    account.selection.contains(row.id) ? Color.selected : .clear
+                  ).contentShape(Rectangle())
+                }.buttonStyle(TileStyle()).disabled(!row.IsDir && row.remoteID?.isEmpty != false)
+                Divider()
+              }
+            }
+          }.listSurface()
+        }
+        HStack {
+          VStack(alignment: .leading, spacing: 3) {
+            Text("Remote changes affect all synced devices.").foregroundStyle(Color.muted)
+            if hidden > 0 {
+              Text("\(hidden) selected outside this search").foregroundStyle(Color.caution)
             }
           }
-        }.panel()
-        HStack {
-          Text("Remote changes affect all synced devices.").foregroundStyle(Color.muted)
+          if !account.selection.isEmpty {
+            Button("Clear") { account.selection = [] }.buttonStyle(.bordered)
+          }
           Spacer()
-          Button("Review \(account.selection.count) files") { account.prompt = "Remove" }
+          Button("Review Selection (\(account.selection.count))") { account.prompt = "Remove" }
             .buttonStyle(ActionStyle()).disabled(account.selection.isEmpty)
         }
       }
-    }.disabled(account.busy)
+    }.disabled(account.busy).onAppear { account.refreshConnection() }
       .sheet(
         isPresented: Binding(
           get: { !account.prompt.isEmpty }, set: { if !$0 { account.prompt = "" } })
       ) {
-        VStack(alignment: .leading, spacing: 16) {
-          Text(account.prompt + " · " + account.provider.rawValue).sectionTitle()
-          switch account.prompt {
-          case "Install":
-            Text(
-              "Download and install the optional rclone command-line tool with Homebrew. This also installs required dependencies."
-            )
-          case "Connect":
-            Text(
-              "Your browser will open for authorization. The provider will grant rclone access to list and manage files. No file is deleted during setup."
-            )
-          case "Disconnect":
-            Text("Remove this account’s local credentials? Cloud files stay in place.")
-          default:
-            Text(
-              "This deletes the selected files directly on the provider, including shared items. Other devices are affected. Recovery may be unavailable. Check all paths before continuing."
-            )
-            ScrollView {
-              VStack(alignment: .leading, spacing: 8) {
-                ForEach(account.chosen) { r in
-                  Text("/" + (account.path + [r.Name]).joined(separator: "/")).textSelection(
-                    .enabled)
-                }
-              }
-            }.frame(maxHeight: 220)
+        if account.prompt == "Search", let active = account.active {
+          RemoteSearchView(account: active, base: account.path) { folder in
+            account.prompt = ""
+            if active == account.active { account.perform("Browse", folder: folder) }
           }
-          HStack {
-            Spacer()
-            Button("Cancel") { account.prompt = "" }.keyboardShortcut(.cancelAction)
-            Button(account.prompt == "Remove" ? "Delete from Cloud" : account.prompt) {
-              let action = account.prompt
-              account.prompt = ""
-              account.perform(action)
-            }.buttonStyle(ActionStyle(color: account.prompt == "Remove" ? .red : .sea))
-          }
-        }.padding(24).frame(width: 500).preferredColorScheme(.light)
+        } else {
+          confirmation
+        }
       }
+  }
+
+  private var confirmation: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text(account.prompt + " · " + account.provider.rawValue).sectionTitle()
+      if let active = account.active, ["Remove", "Disconnect"].contains(account.prompt) {
+        Label(active.label, systemImage: "person.crop.circle").foregroundStyle(Color.sea)
+      }
+      switch account.prompt {
+      case "Install":
+        Text(
+          "Download and install the optional rclone command-line tool with Homebrew. This also installs required dependencies."
+        )
+      case "Connect":
+        TextField("Account nickname, such as Personal or Work", text: $account.nickname)
+          .textFieldStyle(.roundedBorder)
+        if !account.validLabel {
+          Text("Use a unique nickname up to 40 characters. It stays on this Mac.")
+            .foregroundStyle(Color.muted).font(.callout)
+        }
+        Text(
+          "Your browser will open for authorization. The provider will grant rclone access to list and manage files. No file is deleted during setup."
+        )
+      case "Disconnect":
+        Text("Remove this account’s local credentials? Cloud files stay in place.")
+      case "Remove":
+        Text(
+          "This deletes the selected files directly on the provider, including shared items. Other devices are affected. Recovery may be unavailable. Check all paths before continuing."
+        )
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 8) {
+            ForEach(account.chosen) { r in
+              Text("/" + (account.path + [r.Name]).joined(separator: "/")).textSelection(
+                .enabled)
+            }
+          }
+        }.frame(maxHeight: 220)
+      default:
+        EmptyView()
+      }
+      HStack {
+        Spacer()
+        Button("Cancel") { account.prompt = "" }.keyboardShortcut(.cancelAction)
+        Button(account.prompt == "Remove" ? "Delete from Cloud" : account.prompt) {
+          let action = account.prompt
+          account.prompt = ""
+          account.perform(action)
+        }.buttonStyle(ActionStyle(color: account.prompt == "Remove" ? .destructive : .citron))
+          .disabled(account.prompt == "Connect" && !account.validLabel)
+      }
+    }.padding(24).frame(width: 500).sheetSurface()
   }
 }

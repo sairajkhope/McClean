@@ -1,0 +1,257 @@
+{
+  "date": "2026-12-31",
+  "platform": "Apple M3 Max, 64 GiB, macOS 27.2.1 arm64",
+  "build": "Lightning McClean 0.6.0 release candidate",
+  "fixture": {
+    "projects": 16,
+    "payload_files": 65536,
+    "file_bytes": 4096,
+    "empty_markers": 48,
+    "total_bytes": 268435456
+  },
+  "desktop": {
+    "samples": 21,
+    "interval_seconds": 1,
+    "scope": "main process with full results open",
+    "Lightning McClean 0.6.0": {
+      "median_rss_KiB": 141824,
+      "median_footprint_KiB": 65089,
+      "cpu_seconds": 0.02
+    },
+    "CleanMyMac 5.8.0": {
+      "median_rss_KiB": 361712,
+      "median_footprint_KiB": 257041,
+      "cpu_seconds": 0.34
+    }
+  },
+  "space_index": {
+    "pairs": 9,
+    "warmup_pairs": 1,
+    "full": {
+      "visited": 65664,
+      "reused": 0,
+      "median_wall_ms": 70.31
+    },
+    "unchanged": {
+      "visited": 16,
+      "reused": 16,
+      "median_wall_ms": 28.51
+    },
+    "skipped": 0,
+    "matching_paths_sizes_tokens": true,
+    "during_build_median_ms": {
+      "full": 133.72,
+      "unchanged": 29.98
+    }
+  },
+  "background": {
+    "active_hz": 5,
+    "idle_cpu_seconds": {
+      "menu": 0.02,
+      "monitor": 0.0
+    },
+    "seconds": 60,
+    "elapsed_with_drain": 60.01,
+    "writes": 1920,
+    "live_check": true,
+    "scanned": 1920,
+    "dropped": 0,
+    "skipped": 0,
+    "errors": 0,
+    "idle": {
+      "rss": {
+        "median_KiB": 74112,
+        "peak_KiB": 77136,
+        "missing_samples": 0
+      },
+      "footprint": {
+        "median_KiB": 15168,
+        "peak_KiB": 15856,
+        "missing_samples": 0
+      }
+    },
+    "active": {
+      "rss": {
+        "median_KiB": 106208.0,
+        "peak_KiB": 283504,
+        "missing_samples": 0
+      },
+      "footprint": {
+        "median_KiB": 41856.0,
+        "peak_KiB": 176137,
+        "missing_samples": 6
+      }
+    },
+    "npm_at_group_rss_peak_KiB": 168576
+  },
+  "cli": {
+    "space": {
+      "median_wall_ms": 79.76,
+      "median_peak_rss_bytes": 3686400,
+      "runs": [
+        {
+          "ms": 82.09,
+          "max_rss": 3702784,
+          "cpu": 0.28
+        },
+        {
+          "ms": 71.85,
+          "max_rss": 3620864,
+          "cpu": 0.25
+        },
+        {
+          "ms": 84.29,
+          "max_rss": 3801088,
+          "cpu": 0.28
+        },
+        {
+          "ms": 79.76,
+          "max_rss": 3670016,
+          "cpu": 0.27
+        },
+        {
+          "ms": 79.37,
+          "max_rss": 3735552,
+          "cpu": 0.27
+        },
+        {
+          "ms": 84.56,
+          "max_rss": 3637248,
+          "cpu": 0.29
+        },
+        {
+          "ms": 78.02,
+          "max_rss": 3686400,
+          "cpu": 0.26
+        }
+      ]
+    },
+    "search": {
+      "median_wall_ms": 232.54,
+      "median_peak_rss_bytes": 2621440,
+      "runs": [
+        {
+          "ms": 225.54,
+          "max_rss": 2605056,
+          "cpu": 0.21
+        },
+        {
+          "ms": 209.98,
+          "max_rss": 2637824,
+          "cpu": 0.2
+        },
+        {
+          "ms": 243.24,
+          "max_rss": 2637824,
+          "cpu": 0.23
+        },
+        {
+          "ms": 232.54,
+          "max_rss": 2621440,
+          "cpu": 0.22
+        },
+        {
+          "ms": 238.56,
+          "max_rss": 2605056,
+          "cpu": 0.22
+        },
+        {
+          "ms": 231.48,
+          "max_rss": 2605056,
+          "cpu": 0.22
+        },
+        {
+          "ms": 236.36,
+          "max_rss": 2621440,
+          "cpu": 0.22
+        }
+      ]
+    },
+    "large": {
+      "median_wall_ms": 237.26,
+      "median_peak_rss_bytes": 2621440,
+      "runs": [
+        {
+          "ms": 233.48,
+          "max_rss": 2605056,
+          "cpu": 0.22
+        },
+        {
+          "ms": 212.29,
+          "max_rss": 2637824,
+          "cpu": 0.2
+        },
+        {
+          "ms": 245.98,
+          "max_rss": 2637824,
+          "cpu": 0.23
+        },
+        {
+          "ms": 245.0,
+          "max_rss": 2605056,
+          "cpu": 0.23
+        },
+        {
+          "ms": 238.53,
+          "max_rss": 2621440,
+          "cpu": 0.22
+        },
+        {
+          "ms": 226.8,
+          "max_rss": 2605056,
+          "cpu": 0.21
+        },
+        {
+          "ms": 237.26,
+          "max_rss": 2621440,
+          "cpu": 0.22
+        }
+      ]
+    }
+  },
+  "cli_revision_pairs": {
+    "pairs": 9,
+    "results": {
+      "space": {
+        "0.5.0": {
+          "median_wall_ms": 75.28,
+          "median_peak_rss_bytes": 3571712
+        },
+        "0.6.0": {
+          "median_wall_ms": 71.81,
+          "median_peak_rss_bytes": 3620864
+        }
+      },
+      "search": {
+        "0.5.0": {
+          "median_wall_ms": 243.38,
+          "median_peak_rss_bytes": 2621440
+        },
+        "0.6.0": {
+          "median_wall_ms": 249.29,
+          "median_peak_rss_bytes": 2605056
+        }
+      },
+      "large": {
+        "0.5.0": {
+          "median_wall_ms": 251.55,
+          "median_peak_rss_bytes": 2605056
+        },
+        "0.6.0": {
+          "median_wall_ms": 237.58,
+          "median_peak_rss_bytes": 2621440
+        }
+      }
+    }
+  },
+  "archive_loading_median_peak_rss_bytes": {
+    "version": {
+      "eager": 6275072,
+      "lazy": 2277376
+    },
+    "space": {
+      "eager": 7634944,
+      "lazy": 3735552
+    }
+  }
+}
