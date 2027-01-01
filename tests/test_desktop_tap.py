@@ -72,6 +72,8 @@ class DesktopRecipe(unittest.TestCase):
             'depends_on "rust" => :build',
             "allow_network_access! :build",
             "preserve_rpath",
+            'resource("yara-source").cached_download',
+            'resource("sparkle").cached_download',
             'resource "sparkle"',
             'resource "yara-source"',
             'system "make", "all"',

@@ -156,7 +156,7 @@ class TapRecipe(unittest.TestCase):
         self.assertIn('allow_network_access! :build', recipe)
         self.assertIn('system "make", "cli"', recipe)
         self.assertIn('resource "yara-source"', recipe)
-        self.assertIn('resource("yara-source").fetch', recipe)
+        self.assertIn('resource("yara-source").cached_download', recipe)
         self.assertIn("generate_completions_from_executable", recipe)
         self.assertIn("scripts/notices.py", recipe)
         self.assertIn('doc/"Rust-LICENSES.txt"', recipe)

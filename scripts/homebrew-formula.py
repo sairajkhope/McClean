@@ -83,12 +83,13 @@ def source_recipe(path, base_url):
   end
 
   def install
+    ENV.prepend_path "PATH", Formula["rust"].opt_bin
     # Use the selected Apple toolchain for bindgen, including CLT-only installations.
     clang = Pathname(Utils.safe_popen_read("/usr/bin/xcrun", "--find", "clang").strip)
     ENV["LIBCLANG_PATH"] = (clang.dirname.parent/"lib").to_s
     ENV["SDKROOT"] = Utils.safe_popen_read("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path").strip
     (buildpath/"build/vendor").mkpath
-    cp resource("yara-source").fetch, buildpath/"build/vendor/yara-{yara}.tar.gz"
+    cp resource("yara-source").cached_download, buildpath/"build/vendor/yara-{yara}.tar.gz"
     system "make", "cli"
     bin.install "target/release/mcclean"
     generate_completions_from_executable(bin/"mcclean", "completions")

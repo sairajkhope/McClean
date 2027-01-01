@@ -89,10 +89,11 @@ def generate(repository, version, dist):
   end
 
   def install
+    ENV.prepend_path "PATH", Formula["rust"].opt_bin
     vendor = buildpath/"build/vendor"
     vendor.mkpath
-    cp resource("yara-source").fetch, vendor/"yara-{y}.tar.gz"
-    cp resource("sparkle").fetch, vendor/"Sparkle-{s}.tar.xz"
+    cp resource("yara-source").cached_download, vendor/"yara-{y}.tar.gz"
+    cp resource("sparkle").cached_download, vendor/"Sparkle-{s}.tar.xz"
     ENV["SDKROOT"] = Utils.safe_popen_read("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path").strip
     clang = Pathname(Utils.safe_popen_read("/usr/bin/xcrun", "--find", "clang").strip)
     ENV["LIBCLANG_PATH"] = (clang.dirname.parent/"lib").to_s
