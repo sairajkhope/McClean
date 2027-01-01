@@ -243,9 +243,9 @@ struct Monitor: View {
             ctx.stroke(grid, with: .color(.divider), lineWidth: 1)
           }
           for (i, value) in stats.samples.enumerated() {
-            let p = CGPoint(
-              x: frame.width * CGFloat(60 - stats.samples.count + i) / 59,
-              y: frame.height * (1 - value))
+            let x = frame.width * CGFloat(60 - stats.samples.count + i) / CGFloat(59)
+            let y = frame.height * (1 - CGFloat(value))
+            let p = CGPoint(x: x, y: y)
             if i == 0 { chart.move(to: p) } else { chart.addLine(to: p) }
           }
           ctx.stroke(chart, with: .color(.sea), lineWidth: 2)

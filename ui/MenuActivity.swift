@@ -343,7 +343,7 @@ struct MenuChart: View {
       for (index, value) in visible.enumerated() {
         let x = CGFloat(index + 30 - visible.count) * spacing
         let fraction = min(1, max(0, value / max(maxValue, 0.01)))
-        end = CGPoint(x: x, y: baseline - height * fraction)
+        end = CGPoint(x: x, y: baseline - height * CGFloat(fraction))
         if index == 0 { path.move(to: end) } else { path.addLine(to: end) }
       }
       guard !visible.isEmpty else { return }
