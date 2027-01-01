@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS build environment
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
   schedule:
     - cron: '21 5 * * 1'
 permissions:
@@ -14,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_ANALYTICS: '1'

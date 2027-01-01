@@ -76,7 +76,7 @@ class DesktopRecipe(unittest.TestCase):
             'resource("sparkle").cached_download',
             'resource "sparkle"',
             'resource "yara-source"',
-            'system "make", "all"',
+            'system "make", "all", "SWIFT_UI_FLAGS=-disable-sandbox"',
             'prefix.install "build/Lightning McClean.app"',
             '"/usr/bin/codesign", "--verify", "--deep", "--strict"',
         ):

@@ -99,7 +99,9 @@ def generate(repository, version, dist):
     ENV["LIBCLANG_PATH"] = (clang.dirname.parent/"lib").to_s
     ENV["CLANG_MODULE_CACHE_PATH"] = (buildpath/"build/clang-cache").to_s
     ENV["SWIFT_MODULECACHE_PATH"] = (buildpath/"build/swift-cache").to_s
-    system "make", "all"
+    # The formula is already sandboxed. Apple's SwiftUI macro helper cannot
+    # start a nested sandbox here. Only the two SwiftUI compiler calls need this.
+    system "make", "all", "SWIFT_UI_FLAGS=-disable-sandbox"
     prefix.install "build/Lightning McClean.app"
   end
 

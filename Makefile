@@ -23,13 +23,13 @@ $(APP)/Contents/_CodeSignature/CodeResources: $(YARA) scripts/sign.sh scripts/no
 	cp build/AppIcon.icns LICENSE docs/YARA-LICENSE.txt $(APP)/Contents/Resources/
 	python3 scripts/notices.py > $(APP)/Contents/Resources/Rust-LICENSES.txt
 	cp target/release/mcclean $(BIN)/scanner
-	swiftc -Osize -whole-module-optimization -o $(BIN)/LightningMcClean ui/*.swift
+	swiftc $(SWIFT_UI_FLAGS) -Osize -whole-module-optimization -o $(BIN)/LightningMcClean ui/*.swift
 	swiftc -Osize -whole-module-optimization -o $(BIN)/daily-updates ui/UpdateCore.swift ui/Background.swift ui/Maintenance.swift ui/History.swift ui/Rollback.swift scripts/UpdateJob.swift
 	swiftc -Osize -whole-module-optimization -o $(BIN)/file-monitor ui/UpdateCore.swift ui/Background.swift scripts/Monitor.swift
 	sh scripts/sparkle.sh $(APP)
 	mkdir -p $(APP)/Contents/Helpers/LightningMenu.app/Contents/MacOS
 	cp ui/MenuInfo.plist $(APP)/Contents/Helpers/LightningMenu.app/Contents/Info.plist
-	swiftc -Osize -whole-module-optimization -D MENU_HOST -o $(APP)/Contents/Helpers/LightningMenu.app/Contents/MacOS/LightningMenu ui/*.swift scripts/Menu.swift
+	swiftc $(SWIFT_UI_FLAGS) -Osize -whole-module-optimization -D MENU_HOST -o $(APP)/Contents/Helpers/LightningMenu.app/Contents/MacOS/LightningMenu ui/*.swift scripts/Menu.swift
 	bash scripts/sign.sh $(APP) -
 	touch "$@"
 
